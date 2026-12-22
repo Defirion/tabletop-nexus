@@ -50,12 +50,14 @@ export class RuntimeDiagnostics {
   #launches = [];
   #writer;
   #logger;
+  #onStatus;
   #timer = null;
   #writing = null;
   #dirty = false;
 
-  constructor({ writer = null, logger = console } = {}) {
+  constructor({ writer = null, logger = console, onStatus = () => undefined } = {}) {
     this.#writer = writer;
+    this.#onStatus = onStatus;
     this.#logger = logger;
   }
 
@@ -130,8 +132,13 @@ export class RuntimeDiagnostics {
       },
       update: (state) => {
         if (launch.retired) return;
+        const changed = data.status !== state.status;
         data.status = state.status;
         if (state.failureReason) data.failureReason = state.failureReason;
+        if (changed) {
+          this.#onStatus({ launchId: data.launchId, gameId, status: state.status,
+            ...(state.status === "failed" && state.failureReason ? { failureReason: state.failureReason } : {}) });
+        }
         if (state.error) data.detail = redact(String(state.error)).slice(0, DETAIL_CHARS);
         this.#changed();
       },

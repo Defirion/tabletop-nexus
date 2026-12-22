@@ -242,6 +242,7 @@ export class RuntimeSupervisor {
       gameId: record.gameId,
       host: record.lease.host,
       port: record.lease.port,
+      ...(record.execution.socketPath === undefined ? {} : { socketPath: record.execution.socketPath }),
       release: () => {
         if (!released) {
           released = true;
@@ -384,6 +385,7 @@ export class RuntimeSupervisor {
       await waitForNexusReadiness({
         host: lease.host,
         port: lease.port,
+        socketPath: execution.socketPath,
         launchToken,
         exitPromise,
         startupTimeoutMs: this.#startupTimeoutMs,

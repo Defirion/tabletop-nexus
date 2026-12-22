@@ -887,6 +887,8 @@ export function launchSupervisedGameProcess(
 
   return Object.freeze({
     securityBoundary: launcher.securityBoundary,
+    // Set when the runtime is not reachable on this host's own loopback.
+    socketPath: launcher.socketPathFor?.(handle),
     waitForExit: () => launcher.waitForExit(handle),
     stop: (options) => launcher.stop(handle, options),
   });

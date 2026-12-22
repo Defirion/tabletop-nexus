@@ -1,10 +1,9 @@
 // A deliberately standalone connection check: no registry, launcher, proxy,
 // administration, game configuration, or game code is loaded by this process.
-import { chmod, lstat, realpath, unlink } from "node:fs/promises";
 import { createServer, request } from "node:http";
-import { connect } from "node:net";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { assertSocketPath, listenOnProtectedSocket } from "./unix-socket.js";
 
 const PAGE = Buffer.from(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -62,48 +61,13 @@ export function createIngressCheckServer(origin) {
   return server;
 }
 
-// True only for a definite ECONNREFUSED. A connection, a timeout or any other
-// error (for example a listener with a full backlog) counts as possibly live.
-function refusesConnections(socketPath) {
-  return new Promise((done) => {
-    const socket = connect({ path: socketPath });
-    const finish = (stale) => { clearTimeout(timer); socket.destroy(); done(stale); };
-    const timer = setTimeout(() => finish(false), 1_000);
-    socket.once("connect", () => finish(false));
-    socket.once("error", (error) => finish(error.code === "ECONNREFUSED"));
-  });
-}
-
 export async function startIngressCheck({ origin, socketPath }) {
   ingressHost(origin);
   if (process.platform !== "linux") throw new Error("The ingress connection check requires Linux Unix sockets");
-  if (typeof socketPath !== "string" || !isAbsolute(socketPath) || resolve(socketPath) !== socketPath
-    || Buffer.byteLength(socketPath) > 107) throw new Error("Invalid absolute player socket path");
-  const directory = dirname(socketPath);
-  const stat = await lstat(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || await realpath(directory) !== directory
-    || stat.uid !== process.getuid() || stat.gid !== process.getgid()
-    || ![0o700, 0o750].includes(stat.mode & 0o777)) {
-    throw new Error("Socket directory must be a real directory owned by the current uid/gid with mode 0700 or 0750");
-  }
-  // Never unlink a live listener, file or symlink. A socket we own that refuses
-  // connections was left by an unclean exit (crash, OOM kill, power loss); the
-  // directory check above means only this UID could have created it.
-  let existing;
-  try { existing = await lstat(socketPath); } catch (error) { if (error.code !== "ENOENT") throw error; }
-  if (existing !== undefined) {
-    if (!existing.isSocket() || existing.uid !== process.getuid() || !await refusesConnections(socketPath)) {
-      throw new Error("Player socket path already exists; inspect it with the connection check stopped");
-    }
-    await unlink(socketPath);
-  }
+  assertSocketPath(socketPath, "player socket");
   const server = createIngressCheckServer(origin);
   try {
-    await new Promise((resolveListen, reject) => {
-      server.once("error", reject);
-      server.listen(socketPath, () => { server.off("error", reject); resolveListen(); });
-    });
-    await chmod(socketPath, 0o660);
+    await listenOnProtectedSocket(server, socketPath);
     return server;
   } catch (error) {
     if (server.listening) await closeIngressCheck(server);

@@ -98,10 +98,21 @@ check_not_running() {
     || return 0  # Nexus is down, so no game can be running.
   local active
   active="$(docker exec "$NEXUS_CONTAINER" node -e '
-    fetch(`http://127.0.0.1:${process.env.PORT || 3000}/api/games`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((b) => console.log(b.busy ? "<busy>" : (b.runtime?.gameId ?? "<none>")))
-      .catch((e) => { console.error(e.message); process.exit(1); });
+    // The split profile answers only to its configured admin hostname, which
+    // fetch() cannot set.
+    const port = process.env.PORT || 3000;
+    const admin = process.env.NEXUS_ADMIN_ORIGIN;
+    const fail = (message) => { console.error(message); process.exit(1); };
+    require("http").get({ host: "127.0.0.1", port, path: "/api/games", timeout: 10000,
+      headers: { host: admin ? new URL(admin).host : `127.0.0.1:${port}` } }, (r) => {
+      let text = "";
+      r.on("data", (chunk) => { text += chunk; });
+      r.on("end", () => {
+        if (r.statusCode !== 200) return fail(`HTTP ${r.statusCode}`);
+        const b = JSON.parse(text);
+        console.log(b.busy ? "<busy>" : (b.runtime?.gameId ?? "<none>"));
+      });
+    }).on("timeout", () => fail("timed out")).on("error", (e) => fail(e.message));
   ')" || die "could not read Nexus state; refusing to update (fix Nexus, or use --force if this game is certainly not running)"
   [[ "$active" != "<busy>" ]] || die "Nexus is starting or stopping a game; try again in a moment"
   if [[ "$active" == "$game_id" || ( -n "$current_id" && "$active" == "$current_id" ) ]]; then

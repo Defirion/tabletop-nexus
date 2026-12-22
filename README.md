@@ -23,10 +23,16 @@ Games remain independent applications and repositories. Tabletop Nexus discovers
 
 The N0 schema-3 baseline and the first N2 portal slice are merged into `main`; [`docs/PLAN.md`](docs/PLAN.md) records their verification status. Automated integration checks with Pirate Island and Captain Flip pass on Windows and in a Linux Node 22 container, including complete games, switching, and real-game Linux restart recovery. On 10 October 2026 the user also completed both games on devices through the Docker Desktop LAN portal. These play-throughs are the practical gameplay baseline. The user reports migration to the public-services VM complete on 18 October; [the setup guide](deploy/PROXMOX.md) records the LAN deployment procedure. Additional device/accessibility matrices are follow-up work. The first N2 portal slice provides start/stop/switch controls, live lifecycle state, friendly failure summaries, ready game/advertised-board links, and in-browser QR codes for those links. Restart recovery (a restarted Nexus verifies and reports what a crashed one left behind, on Linux) and host-local runtime diagnostics are implemented; optional profile/metadata work remains open. The Windows verification gate skips the Linux-only lifecycle and restart checks; the Linux gate covers those checks.
 
-Friends-only remote-play work has begun with opt-in player/admin server
-surfaces and regression coverage for their route and origin boundaries. These
-surfaces are not yet wired into `npm start` or Compose. Runtime isolation and the
-remaining [remote support gate](docs/REMOTE-PLAY.md) must pass before exposure.
+Friends-only remote-play work is under way. Opt-in Compose profiles
+[run games in their own container](deploy/README.md#isolate-games-from-nexus) with no
+network or access to Nexus, and
+[separate players from host controls](deploy/README.md#separate-players-from-host-controls),
+with limits on public visitors and an audit log of host actions.
+The default is still the single LAN portal. The remaining
+[remote support gate](docs/REMOTE-PLAY.md) must pass before exposure.
+
+[`deploy/TUNNEL.md`](deploy/TUNNEL.md) covers connecting the player site to Cloudflare and
+turning it off again. It has not been tested with a live tunnel.
 
 A separate [Cloudflare preparation guide](deploy/CLOUDFLARE.md) provides a static
 connection check and opt-in connector so the public URL can be tested before

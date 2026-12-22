@@ -13,6 +13,18 @@ checks and player UI without lifecycle actions. It does not enable listeners in
 the deployed entry point, configure a tunnel, or establish game-process isolation.
 The support-gate checkboxes below remain deployment-level obligations.
 
+On 22 December 2026 the isolated game runner was implemented (sections 2.2 and
+2.10; design in [`ARCHITECTURE.md`](ARCHITECTURE.md#isolated-game-runner)). A probe
+game run through the real Compose files on Docker Desktop could reach the Nexus
+control port, configuration and process without isolation, and none of them with it.
+This is repeatable local evidence. The split player socket and private admin listener
+now run with that profile (`deploy/compose.split.yaml`), again tested only locally. The
+gate items stay open until they are checked on the deployed VM. Player limits and the
+audit log are also built and locally tested (see [`ARCHITECTURE.md`](ARCHITECTURE.md)).
+The tunnel connector and kill switches are prepared (section 12; steps in
+[`deploy/TUNNEL.md`](../deploy/TUNNEL.md)) but not tested against Cloudflare. Tailscale
+access rules, edge rules and the anomaly warnings in section 7 are not done. Do not share a public address until the gate passes.
+
 [`deploy/CLOUDFLARE.md`](../deploy/CLOUDFLARE.md) now provides a separate, static
 Unix-socket connection check and an opt-in cloudflared profile for account/VM
 preparation. It has no games or administration and does not publish the working
@@ -69,6 +81,9 @@ A direct child that retains Nexus's effective OS identity is not sufficient for 
 Likewise, a distinct Unix identity alone is not sufficient for a supported cloud profile when network-reachable metadata/workload-identity services remain usable from that identity. The deployment profile must independently close or neutralize that credential/control-data path.
 
 VM-only limits protect the physical host but do not prevent one runaway or compromised game from starving or controlling Nexus inside the VM, hence both resource limits and control-plane isolation are required.
+
+**Selected mechanism (22 December 2026):** a separate runner container with its own
+UID and no network, driven by Nexus over Unix sockets (`deploy/compose.isolated.yaml`).
 
 Rootless containers or stronger systemd sandboxing remain optional implementation choices; containers are not mandatory so long as the required isolation properties are actually enforced.
 
@@ -171,6 +186,8 @@ Resolve the exact Cloudflare credential model before production Cloudflare deplo
 ### 2.10 Egress
 
 Ordinary public-internet egress from the VM is permitted initially. A complex destination-by-destination default-deny policy is not required.
+
+**The isolated runner profile is stricter:** it gives games no network interface except loopback, because neither current game needs one. That removes the LAN, tailnet, metadata and admin-listener paths together instead of filtering each. The profile explicitly allows no game egress, so its positive control is that players can still play through Nexus. A future game that needs the internet requires a deliberate, filtered network and the egress control described below.
 
 However, **ordinary internet egress does not include provider/host-local credential or sensitive-control surfaces**. For a supported cloud profile, the game-runtime context must not be able to obtain usable provider/host credentials or sensitive control data from metadata, workload/service-identity endpoints, credential agents, bootstrap/user-data services, or equivalent local mechanisms. This invariant applies even when those services are network-reachable from the VM as a whole.
 
@@ -497,6 +514,8 @@ Use MFA and sound account hygiene on infrastructure control accounts (Cloudflare
 
 A host-level action such as stopping/disabling `cloudflared` must sever public ingress without stopping Tailscale administration.
 
+Implemented as `docker stop tabletop-nexus-tunnel`. The host page also has a **Close player site** switch inside Nexus, usable from any admin device. It is a convenience, not a substitute: it relies on Nexus itself still being trustworthy. The player site starts closed after every Nexus start.
+
 ### 12.2 External kill switch
 
 A separate trusted device must be able to disable the public Cloudflare tunnel/route from Cloudflare's control plane even if Nexus/VM/Tailscale access is unavailable or the VM is suspected compromised.
@@ -626,7 +645,7 @@ Separately, before advertising any cloud VM profile as supported, document its a
 - [ ] From the actual game-runtime security identity/sandbox, opening the trusted player socket fails.
 - [ ] From the actual game-runtime security identity/sandbox, connecting to the Nexus admin listener/control plane fails.
 - [ ] For a cloud-hosted profile, from the actual game-runtime identity/sandbox, every relevant provider/host metadata, workload/service-identity, credential-agent, bootstrap/control-data, or equivalent local endpoint form fails to yield usable credentials or sensitive control data. Coverage includes the profile's applicable IPv4, IPv6, DNS/hostname, loopback/link-local, redirect/proxy, local-agent/socket, and provider-specific aliases/transports.
-- [ ] Positive controls confirm Nexus can reach the assigned game listener, `cloudflared` can reach player ingress, intended Tailscale administration still works, and explicitly allowed ordinary public-internet egress from the game context still works after local credential isolation is applied.
+- [ ] Positive controls confirm Nexus can reach the assigned game listener, `cloudflared` can reach player ingress, intended Tailscale administration still works, and explicitly allowed ordinary public-internet egress from the game context still works after local credential isolation is applied (not applicable to a profile, such as the isolated runner, that allows games no egress).
 - [ ] Explicit Tailscale admin grants exist.
 - [ ] Sensitive LAN/unrelated tailnet reachability is restricted.
 - [ ] IPv4 and IPv6 boundaries are verified.

@@ -1,0 +1,36 @@
+# Separates players from host controls. Use WITH the other two files, in order:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.isolated.yaml \
+#     -f deploy/compose.split.yaml up -d --build
+# Players are served only on a Unix socket, for a tunnel connector to pick up.
+# Host controls are published on this machine's loopback, for Tailscale Serve.
+# Nothing here publishes Nexus to the internet. See deploy/README.md.
+services:
+  nexus:
+    user: "1000:2100" # owns the player socket; group 2100 is its only client
+    ports: !override
+      - "${NEXUS_ADMIN_BIND_IP:-127.0.0.1}:${NEXUS_PORT:-8400}:3000"
+    environment:
+      NEXUS_AUDIT_DIR: /var/lib/nexus-audit
+      NEXUS_PLAYER_SOCKET: /run/nexus-player/player.sock
+      NEXUS_PLAYER_ORIGIN: ${NEXUS_PLAYER_ORIGIN:?Set the https address players will use}
+      NEXUS_ADMIN_ORIGIN: ${NEXUS_ADMIN_ORIGIN:?Set the private address you will open for host controls}
+    volumes:
+      - type: volume
+        source: player-socket
+        target: /run/nexus-player
+      # Outlives the container. `docker compose down -v` deletes it.
+      - type: volume
+        source: audit-log
+        target: /var/lib/nexus-audit
+    # A thousand unread downloads were measured at about 570 MB in this container.
+    mem_limit: ${NEXUS_MEMORY:-1g}
+    ulimits:
+      nofile: 8192 # two per player connection, up to the limit in player-limits.js
+    healthcheck:
+      test: ["CMD", "node", "src/healthcheck.js"]
+      start_period: 15s
+      start_interval: 1s # report healthy promptly instead of after a full interval
+
+volumes:
+  player-socket: {}
+  audit-log: {}

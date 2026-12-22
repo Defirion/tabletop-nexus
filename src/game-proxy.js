@@ -1,5 +1,7 @@
 import { request as httpRequest } from "node:http";
 
+import { WebSocketGuard } from "./player-limits.js";
+
 const GAME_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
@@ -23,6 +25,9 @@ const UNTRUSTED_FORWARDING_HEADERS = new Set([
   "x-real-ip",
   "x-rewrite-url",
 ]);
+// Marks every request Nexus sends to a game. Nexus refuses it on arrival, so a
+// compromised game cannot point its socket back at a Nexus listener.
+export const PROXY_HOP_HEADER = "x-nexus-hop";
 const UNTRUSTED_FORWARDING_PREFIXES = ["cf-", "x-forwarded-", "x-original-forwarded-"];
 
 function asciiEqualsIgnoreCase(value, expected) {
@@ -154,6 +159,7 @@ function proxyRequestHeaders(headers, upgrade) {
     }
     result[lowerName] = value;
   }
+  result[PROXY_HOP_HEADER] = "1";
   if (upgrade) {
     result.connection = "Upgrade";
     result.upgrade = headers.upgrade;
@@ -256,8 +262,10 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
     return { kind: "target", runtime };
   }
 
-  async function handleHttp(request, response, route) {
+  // `visit` carries the player surface's limits; the LAN surface passes none.
+  async function handleHttp(request, response, route, visit) {
     if (route.kind !== "game") {
+      visit?.invalid(route.kind === "reserved" ? "player.reserved-route" : "player.invalid-route");
       sendJson(response, route.kind === "invalid" ? 400 : 404, {
         error: route.kind === "invalid" ? "INVALID_GAME_ROUTE" : "NOT_FOUND",
       }, request.method);
@@ -269,9 +277,17 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       return;
     }
 
+    if (visit && Number(request.headers["content-length"] ?? 0) > visit.limits.bodyBytes) {
+      visit.report("player.body-size");
+      response.setHeader("connection", "close");
+      sendJson(response, 413, { error: "REQUEST_TOO_LARGE" }, request.method);
+      return;
+    }
+
     let backendRequest;
     let backendResponse;
     let downstreamClosed = false;
+    let refused = false;
     let releaseTarget = () => undefined;
     const cancelUpstream = () => {
       backendResponse?.destroy();
@@ -297,6 +313,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       return;
     }
     if (target.kind === "not-found") {
+      visit?.invalid("player.invalid-route");
       sendJson(response, 404, { error: "NOT_FOUND" }, request.method);
       return;
     }
@@ -310,6 +327,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       backendRequest = httpRequest({
         host: target.runtime.host,
         port: target.runtime.port,
+        socketPath: target.runtime.socketPath,
         method: request.method,
         path: route.backendPath,
         headers: proxyRequestHeaders(request.headers, false),
@@ -320,6 +338,18 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       return;
     }
 
+    const refuse = (status, code) => {
+      refused = true;
+      request.unpipe(backendRequest);
+      if (response.headersSent) {
+        response.destroy();
+      } else {
+        response.setHeader("connection", "close");
+        sendJson(response, status, { error: code }, request.method);
+      }
+      cancelUpstream();
+    };
+
     backendRequest.once("socket", (backendSocket) => {
       releaseWhenConnected(backendSocket, releaseTarget);
     });
@@ -329,6 +359,16 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       if (downstreamClosed || response.destroyed) {
         backendResponse.destroy();
         return;
+      }
+      const eventStream = /^\s*text\/event-stream/i.test(backendResponse.headers["content-type"] ?? "");
+      if (visit && !eventStream) response.setTimeout(visit.limits.stalledDownloadMs);
+      if (visit && eventStream) {
+        const releaseStream = visit.openStream();
+        if (releaseStream === null) {
+          refuse(429, "TOO_MANY_CONNECTIONS");
+          return;
+        }
+        response.once("close", releaseStream);
       }
       response.writeHead(
         backendResponse.statusCode ?? 502,
@@ -350,7 +390,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
     });
     backendRequest.once("error", () => {
       releaseTarget();
-      if (downstreamClosed || response.destroyed) {
+      if (downstreamClosed || refused || response.destroyed) {
         return;
       }
       if (!response.headersSent) {
@@ -364,10 +404,21 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       backendRequest.destroy();
       return;
     }
+    if (visit) {
+      // Content-Length was checked above; a chunked body is counted as it arrives.
+      let received = 0;
+      request.on("data", (chunk) => {
+        received += chunk.length;
+        if (received > visit.limits.bodyBytes && !refused) {
+          visit.report("player.body-size");
+          refuse(413, "REQUEST_TOO_LARGE");
+        }
+      });
+    }
     request.pipe(backendRequest);
   }
 
-  async function handleUpgrade(request, socket, head, route) {
+  async function handleUpgrade(request, socket, head, route, visit) {
     let backendRequest;
     let backendResponse;
     let backendSocket;
@@ -392,6 +443,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       cancelUpstream();
     });
     if (route.kind !== "game") {
+      visit?.invalid(route.kind === "reserved" ? "player.reserved-route" : "player.invalid-route");
       sendSocketResponse(
         socket,
         route.kind === "invalid" ? 400 : 404,
@@ -413,6 +465,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       return;
     }
     if (target.kind === "not-found") {
+      visit?.invalid("player.invalid-route");
       sendSocketResponse(socket, 404, "Not Found", JSON.stringify({ error: "NOT_FOUND" }));
       return;
     }
@@ -431,6 +484,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       backendRequest = httpRequest({
         host: target.runtime.host,
         port: target.runtime.port,
+        socketPath: target.runtime.socketPath,
         method: request.method,
         path: route.backendPath,
         headers: proxyRequestHeaders(request.headers, true),
@@ -458,13 +512,23 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         return;
       }
       writeUpgradeHead(socket, backendResponse);
+      let fromClient = backendSocket;
+      if (visit) {
+        fromClient = new WebSocketGuard(visit.limits);
+        fromClient.once("error", (error) => {
+          visit.report(error.event);
+          cancelUpstream();
+          socket.destroy();
+        });
+        fromClient.pipe(backendSocket);
+      }
       if (head.length > 0) {
-        backendSocket.write(head);
+        fromClient.write(head);
       }
       if (backendHead.length > 0) {
         socket.write(backendHead);
       }
-      socket.pipe(backendSocket);
+      socket.pipe(fromClient);
       backendSocket.pipe(socket);
       socket.resume();
       backendSocket.resume();

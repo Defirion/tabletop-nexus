@@ -67,6 +67,40 @@ executable temporary storage for existing updater test doubles. The pinned
 cloudflared image's `--token-file` help was checked with networking disabled;
 no authenticated/live tunnel was tested.
 
+**Game isolation implemented 22 December 2026.** `deploy/compose.isolated.yaml` runs
+games in a separate container with its own UID, no network and resource limits;
+Nexus controls it over Unix sockets and fails closed without it. Design and residual
+risks: [`ARCHITECTURE.md`](ARCHITECTURE.md#isolated-game-runner). It is opt-in, and the
+default Compose profile is unchanged. `test/isolation-deployment.test.js` runs a probe
+game through both profiles. Captain Flip and Pirate Island also started, served their
+pages and assets, and switched in the isolated profile on Docker Desktop; full games
+were not replayed there and the VM is not yet changed.
+
+**Split listeners connected 22 December 2026.** `deploy/compose.split.yaml`, added to the
+isolated profile, serves players only on a protected Unix socket and host controls only
+on the machine's loopback, intended for Tailscale Serve. Startup refuses partial
+settings. The container tests cover connector-only socket access, admin refusal of
+wrong hostnames and public-ingress traffic, play through the socket, and a game trying
+to redirect its socket back into Nexus. No tunnel, Tailscale configuration or VM was
+changed or tested.
+
+**Player limits and audit log added 22 December 2026.** The player surface has rate,
+concurrency, size and time limits, and the split profile keeps a durable log of host
+actions and refused traffic. Attack testing found that unread downloads could exhaust
+the game container through kernel socket buffers; those are now capped, and the
+container test repeats the attack while another visitor plays.
+
+**Tunnel and kill switches prepared 22 December 2026.** `deploy/compose.tunnel.yaml`
+connects cloudflared to the player socket, and the host page can open and close the player
+site, which starts closed. The container test cuts off a live download through both local
+switches, using a stand-in connector, and confirms the game and host controls continue.
+The real connector was only run without a network. No live tunnel, Cloudflare setting or
+VM has been tested.
+
+Next: follow [`deploy/TUNNEL.md`](../deploy/TUNNEL.md) on the VM under a test hostname,
+exercise all three kill switches first, then work through the remaining gate.
+Expected-player counts and anomaly warnings in the portal (section 7) are still unbuilt.
+
 ### Previous VM preparation (11 October)
 
 **Direction agreed 11 October 2026:** accept the user's successful full game

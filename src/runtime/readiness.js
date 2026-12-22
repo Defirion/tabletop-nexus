@@ -18,6 +18,7 @@ function assertLaunchToken(launchToken) {
 export function queryNexusStatus({
   host,
   port,
+  socketPath,
   launchToken,
   requestTimeoutMs = 1_000,
   request = nodeRequest,
@@ -69,6 +70,8 @@ export function queryNexusStatus({
         {
           host,
           port,
+          // An isolated runtime is reached through its runner's Unix socket.
+          ...(socketPath === undefined ? {} : { socketPath }),
           method: "GET",
           path: NEXUS_STATUS_PATH,
           // Deliberately do not send launchToken to the responder. A process that
@@ -163,6 +166,7 @@ function delay(ms) {
 export async function waitForNexusReadiness({
   host,
   port,
+  socketPath,
   launchToken,
   exitPromise,
   startupTimeoutMs = 30_000,
@@ -204,6 +208,7 @@ export async function waitForNexusReadiness({
       query({
         host,
         port,
+        ...(socketPath === undefined ? {} : { socketPath }),
         launchToken,
         requestTimeoutMs: Math.min(requestTimeoutMs, Math.max(1, remaining)),
       }).then((status) => ({ type: "status", status })),

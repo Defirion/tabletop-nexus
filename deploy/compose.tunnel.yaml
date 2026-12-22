@@ -1,0 +1,56 @@
+# Connects the player site to Cloudflare. A separate project on purpose: Nexus
+# updates never start it, and stopping it never touches Nexus or a running game.
+# Needs the split profile running first. See deploy/TUNNEL.md.
+#   Start: docker compose -f deploy/compose.tunnel.yaml up -d --wait
+#   KILL:  docker stop tabletop-nexus-tunnel      (stays stopped after a reboot)
+name: tabletop-nexus-tunnel
+services:
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.10.0}
+    container_name: tabletop-nexus-tunnel
+    # The default grace period would keep open game connections for 30 seconds
+    # after the kill switch is used.
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "--grace-period", "2s",
+              "run", "--token-file", "/run/secrets/tunnel-token"]
+    user: "65532:2100" # group 2100 may connect to the player socket
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 5s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 64
+    networks: [cloudflare-egress]
+    volumes:
+      - type: volume
+        source: player-socket
+        target: /run/nexus-player
+        read_only: true
+      # A plain mount instead of a Compose secret, so that a missing file is an
+      # error on Linux and never an empty folder created in its place.
+      - type: bind
+        source: ${NEXUS_TUNNEL_HOME:-/srv/homestack/nexus-tunnel}/tunnel-token
+        target: /run/secrets/tunnel-token
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+# Shared with nothing else, so the connector is on no other container's network.
+networks:
+  cloudflare-egress: {}
+volumes:
+  player-socket:
+    external: true # created by the split profile; a typo or missing Nexus fails here
+    name: ${NEXUS_PLAYER_VOLUME:-tabletop-nexus_player-socket}

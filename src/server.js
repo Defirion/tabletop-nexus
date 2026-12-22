@@ -1,13 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createGameProxy, parsePublicGameRoute } from "./game-proxy.js";
+import { openAuditLog } from "./audit-log.js";
+import { PROXY_HOP_HEADER, createGameProxy, parsePublicGameRoute } from "./game-proxy.js";
+import { CLOSED_PAGE, createPlayerAccess } from "./player-access.js";
+import { PLAYER_MAX_CONNECTIONS, PLAYER_SERVER_OPTIONS, createPlayerLimits } from "./player-limits.js";
 import { loadLibrary, loadLibraryConfiguration, toPublicGame } from "./registry.js";
+import { createIsolatedGameLauncher } from "./runtime/isolated-launcher.js";
 import { FileOwnershipJournal } from "./runtime/ownership-journal.js";
 import { FileDiagnosticWriter, RuntimeDiagnostics } from "./runtime/diagnostics.js";
 import { RuntimeSupervisor } from "./runtime/supervisor.js";
+import { readSplitConfiguration, splitOriginHost } from "./split-config.js";
+import { listenOnProtectedSocket } from "./unix-socket.js";
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const publicRoot = resolve(moduleDir, "../public");
@@ -34,6 +41,23 @@ function sendJson(response, status, body, method = "GET") {
     "cache-control": "no-store",
   });
   response.end(method === "HEAD" ? undefined : content);
+}
+
+// Nothing about the library or the running game is revealed while closed.
+function sendClosed(request, response) {
+  response.setHeader("retry-after", "30");
+  if (!(request.headers.accept ?? "").includes("text/html")) {
+    sendJson(response, 503, { error: "PLAYERS_CLOSED" }, request.method);
+    return;
+  }
+  response.writeHead(503, {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": Buffer.byteLength(CLOSED_PAGE),
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(request.method === "HEAD" ? undefined : CLOSED_PAGE);
 }
 
 const closeUpgradedByServer = new WeakMap();
@@ -124,43 +148,87 @@ async function isLanActionHost(request, configPath) {
   }
 }
 
+// Cloudflare and Tailscale Funnel add these to traffic from the public internet.
+// Administration must never arrive that way, even if a tunnel is misconfigured.
+const PUBLIC_INGRESS_HEADERS = ["cf-connecting-ip", "cf-ray", "tailscale-funnel-request"];
+
+// Who asked, for the audit log. Tailscale Serve sets these headers and drops any
+// sent by the browser, but they are reported identity: nothing is authorised by them.
+function reportedActor(request, surface) {
+  const single = (name) => {
+    const value = request.headers[name];
+    return typeof value === "string" ? value.slice(0, 200) : undefined;
+  };
+  if (surface !== "admin") return { address: request.socket.remoteAddress };
+  const forwarded = single("x-forwarded-for");
+  return {
+    ...(single("tailscale-user-login") === undefined ? {} : { reportedUser: single("tailscale-user-login") }),
+    address: isIP(forwarded ?? "") === 0 ? request.socket.remoteAddress : forwarded,
+  };
+}
+
+function isWebSocketUpgrade({ method, headers }) {
+  return method === "GET" && headers.upgrade?.toLowerCase() === "websocket"
+    && headers["sec-websocket-version"] === "13" && typeof headers["sec-websocket-key"] === "string";
+}
+
 export function createNexusServer(configPath, {
   supervisor = new RuntimeSupervisor(),
   loadGameLibrary = loadLibrary,
   surface = "lan",
   origin,
+  playerOrigin,
+  audit = null,
+  playerLimits,
+  playerAccess = null,
 } = {}) {
   if (!["lan", "admin", "player"].includes(surface)) throw new Error("Invalid Nexus surface");
   // Split surfaces are an opt-in construction seam, not a supported remote profile.
   // Origins are host-owned configuration; never infer them from forwarding headers.
-  let expectedHost;
-  if (surface !== "lan") {
-    let parsed;
-    try { parsed = new URL(origin); } catch { /* rejected below */ }
-    if (!parsed || !["http:", "https:"].includes(parsed.protocol)
-      || parsed.origin !== origin || parsed.username || parsed.password) {
-      throw new Error("Split Nexus surfaces require an explicit HTTP(S) origin without a path");
-    }
-    expectedHost = parsed.host;
-  }
-  const acceptsRequest = (request) => surface === "lan" || (
+  const expectedHost = surface === "lan" ? undefined : splitOriginHost(origin);
+  const acceptsRequest = (request) => request.headers[PROXY_HOP_HEADER] === undefined
+    && !(surface === "admin" && PUBLIC_INGRESS_HEADERS.some((name) => request.headers[name] !== undefined))
+    && (surface === "lan" || (
     request.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === "host").length === 1
     && request.headers.host?.toLowerCase() === expectedHost
     && (request.url ?? "").startsWith("/") && !request.url.startsWith("//")
-  );
+  ));
   const proxy = createGameProxy({ configPath, loadLibrary: loadGameLibrary, supervisor });
+  const report = (event, source) => audit?.count(event, source);
+  // Only the public surface is limited; the LAN and admin surfaces are private.
+  const limits = surface === "player" ? createPlayerLimits({ limits: playerLimits, report }) : null;
   let busy = false;
-  const server = createServer(async (request, response) => {
+  // On the player surface this gates every request; on the admin surface it is operated.
+  const closed = () => surface === "player" && playerAccess !== null && !playerAccess.isOpen;
+  const server = createServer(surface === "player" ? PLAYER_SERVER_OPTIONS : {}, async (request, response) => {
     try {
       const method = request.method ?? "GET";
+      let visit;
+      if (limits !== null) {
+        visit = limits.admit(request);
+        if (visit === null) {
+          response.setHeader("retry-after", "5");
+          sendJson(response, 429, { error: "TOO_MANY_REQUESTS" }, method);
+          return;
+        }
+        response.once("close", visit.release);
+        // Ends a request whose answer never comes; downloads get a shorter limit.
+        response.setTimeout(limits.limits.idleMs);
+      }
       if (!acceptsRequest(request)) {
+        if (visit) visit.invalid("player.forbidden-request");
+        else if (surface === "admin") report("admin.forbidden-request", reportedActor(request, surface).address);
         sendJson(response, 403, { error: "REQUEST_FORBIDDEN" }, method);
+        return;
+      }
+      if (closed() && request.url !== "/healthz") {
+        sendClosed(request, response);
         return;
       }
       const gameRoute = parsePublicGameRoute(request.url);
       if (gameRoute.kind !== "not-game") {
         if (surface === "admin") sendJson(response, 404, { error: "NOT_FOUND" }, method);
-        else await proxy.handleHttp(request, response, gameRoute);
+        else await proxy.handleHttp(request, response, gameRoute, visit);
         return;
       }
       if (surface !== "lan") {
@@ -178,6 +246,8 @@ export function createNexusServer(configPath, {
 
       if ((method === "GET" || method === "HEAD") && url.pathname === "/api/games") {
         const { games, publicOrigin } = await loadLibraryConfiguration(configPath);
+        // Links on the admin surface lead to the player surface, never to itself.
+        const shareOrigin = playerOrigin ?? publicOrigin;
         if (surface === "player") {
           const playerGames = games.map((game) => {
             const metadata = toPublicGame(game);
@@ -202,7 +272,7 @@ export function createNexusServer(configPath, {
         }
         sendJson(response, 200, {
           games: games.map((game) => publicGame(game, supervisor)),
-          ...(publicOrigin === undefined ? {} : { publicOrigin }),
+          ...(shareOrigin === undefined ? {} : { publicOrigin: shareOrigin }),
           runtime: publicRuntime(supervisor),
           ...((supervisor.getRecovery?.() ?? null) === null ? {} : {
             recovery: {
@@ -211,7 +281,38 @@ export function createNexusServer(configPath, {
             },
           }),
           busy,
+          ...(surface === "admin" && playerAccess !== null ? { players: { open: playerAccess.isOpen } } : {}),
         }, method);
+        return;
+      }
+
+      const access = surface === "admin" && playerAccess !== null && method === "POST"
+        ? /^\/api\/players\/(open|close)$/.exec(request.url ?? "") : null;
+      if (access !== null) {
+        const actor = reportedActor(request, surface);
+        if (!isPortalAction(request, origin)) {
+          report("admin.forbidden-action", actor.address);
+          sendJson(response, 403, { error: "ACTION_FORBIDDEN" });
+          return;
+        }
+        // Never waits for a game action, and closing never waits for the log.
+        const { version } = playerAccess;
+        const opening = access[1] === "open";
+        if (!opening) playerAccess.close();
+        try {
+          await audit?.record(opening ? "player-access.open-requested" : "player-access.closed", actor);
+        } catch (error) {
+          console.error(`Player access change could not be recorded (${error.code ?? error.message}).`);
+          if (opening) {
+            sendJson(response, 503, { error: "AUDIT_UNAVAILABLE" });
+            return;
+          }
+        }
+        if (opening && !playerAccess.open(version)) {
+          sendJson(response, 409, { error: "PLAYERS_CHANGED" });
+          return;
+        }
+        sendJson(response, 200, { players: { open: playerAccess.isOpen } });
         return;
       }
 
@@ -221,6 +322,7 @@ export function createNexusServer(configPath, {
       if (surface !== "player" && method === "POST" && action !== null) {
         if (!isPortalAction(request, surface === "admin" ? origin : undefined)
           || (surface === "lan" && !await isLanActionHost(request, configPath))) {
+          report("admin.forbidden-action", reportedActor(request, surface).address);
           sendJson(response, 403, { error: "ACTION_FORBIDDEN" });
           return;
         }
@@ -229,8 +331,22 @@ export function createNexusServer(configPath, {
           return;
         }
         busy = true;
+        const [, gameId, operation] = action;
+        const requestId = randomUUID();
+        let outcome = "failed";
+        let recorded = false;
         try {
-          const [, gameId, operation] = action;
+          try {
+            await audit?.record("admin.action-requested", { requestId, action: operation, gameId, surface, ...reportedActor(request, surface) });
+            recorded = audit !== null;
+          } catch (error) {
+            // An unrecorded game must not start. Stopping always stays possible.
+            console.error(`Host action could not be recorded (${error.code ?? error.message}).`);
+            if (operation === "start") {
+              sendJson(response, 503, { error: "AUDIT_UNAVAILABLE" });
+              return;
+            }
+          }
           const expectedRuntime = {
             gameId: request.headers["x-nexus-active-game"],
             revision: request.headers["x-nexus-runtime-revision"],
@@ -239,26 +355,32 @@ export function createNexusServer(configPath, {
             const games = await loadLibrary(configPath);
             const game = games.find((entry) => entry.manifest.id === gameId);
             if (game === undefined) {
+              outcome = "GAME_NOT_FOUND";
               sendJson(response, 404, { error: "GAME_NOT_FOUND" });
               return;
             }
             await supervisor.start(game, { expectedRuntime, reuseRunning: true });
+            outcome = "succeeded";
             sendJson(response, 200, { game: publicGame(game, supervisor) });
           } else {
             // Stop remains available even if local configuration is now invalid
             // or the active registration was removed. Check inside the queue.
             await supervisor.stop(gameId, expectedRuntime);
+            outcome = "succeeded";
             sendJson(response, 200, { gameId, status: "stopped" });
           }
         } catch (error) {
           const changed = error?.code === "RUNTIME_CHANGED";
           const blocked = error?.code === "RECOVERY_BLOCKED";
           if (!changed) console.error(error);
-          sendJson(response, changed || blocked ? 409 : 503, {
-            error: changed ? "RUNTIME_CHANGED" : blocked ? "RECOVERY_BLOCKED" : "LIFECYCLE_FAILED",
-          });
+          outcome = changed ? "RUNTIME_CHANGED" : blocked ? "RECOVERY_BLOCKED" : "LIFECYCLE_FAILED";
+          sendJson(response, changed || blocked ? 409 : 503, { error: outcome });
         } finally {
           busy = false;
+          if (recorded) {
+            audit.record("admin.action-finished", { requestId, action: operation, gameId, outcome })
+              .catch((error) => console.error(`Host action result could not be recorded (${error.code ?? error.message}).`));
+          }
         }
         return;
       }
@@ -291,13 +413,31 @@ export function createNexusServer(configPath, {
   });
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => undefined);
+    let visit;
+    if (limits !== null) {
+      visit = limits.admit(request, { upgrade: true });
+      // An open connection counts as a stream, not as a request in progress.
+      visit?.release();
+      const releaseStream = visit?.openStream() ?? null;
+      if (releaseStream === null) {
+        socket.end("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return;
+      }
+      socket.once("close", releaseStream);
+      socket.setTimeout(limits.limits.idleMs, () => socket.destroy());
+    }
     if (!acceptsRequest(request) || surface === "admin"
-      || (surface === "player" && request.headers.origin !== origin)) {
+      || (surface === "player" && (request.headers.origin !== origin || !isWebSocketUpgrade(request)))) {
+      visit?.invalid("player.forbidden-upgrade");
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
+    if (closed()) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 30\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
     const route = parsePublicGameRoute(request.url);
-    proxy.handleUpgrade(request, socket, head, route).catch((error) => {
+    proxy.handleUpgrade(request, socket, head, route, visit).catch((error) => {
       console.error(error);
       if (!socket.destroyed) {
         socket.end(
@@ -308,6 +448,19 @@ export function createNexusServer(configPath, {
       }
     });
   });
+  if (surface === "player" && playerAccess !== null) server.on("connection", (socket) => playerAccess.track(socket));
+  if (limits !== null) {
+    server.maxConnections = PLAYER_MAX_CONNECTIONS;
+    server.on("drop", () => report("player.connection-count", "unknown"));
+    server.on("clientError", (error, socket) => {
+      // Several visitors share a connector connection, so there is no source to name.
+      if (error.code === "ECONNRESET" || !socket.writable) { socket.destroy(); return; }
+      report("player.malformed-request", "unknown");
+      const status = error.code === "HPE_HEADER_OVERFLOW" ? "431 Request Header Fields Too Large"
+        : error.code === "ERR_HTTP_REQUEST_TIMEOUT" ? "408 Request Timeout" : "400 Bad Request";
+      socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    });
+  }
   closeUpgradedByServer.set(server, proxy.closeUpgraded);
   return server;
 }
@@ -317,6 +470,7 @@ export async function startNexusServer({
   port = Number(process.env.PORT ?? "3000"),
   configPath = resolve(process.env.NEXUS_CONFIG ?? "nexus.config.json"),
   supervisor = new RuntimeSupervisor(),
+  audit = null,
 } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`Invalid PORT: ${port}`);
@@ -325,23 +479,50 @@ export async function startNexusServer({
   // Establish what a previous Nexus process left behind before serving any
   // lifecycle state, so the portal's first answer is already truthful.
   await supervisor.recover?.();
-  const server = createNexusServer(resolve(configPath), { supervisor });
-  await new Promise((resolveListen, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, resolveListen);
-  });
+  const server = createNexusServer(resolve(configPath), { supervisor, audit });
+  await listenOnTcp(server, port, host);
   return server;
+}
+
+function listenOnTcp(server, port, host) {
+  return new Promise((resolveListen, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => { server.off("error", reject); resolveListen(); });
+  });
+}
+
+/**
+ * Serves players on a protected Unix socket and host controls on TCP. Both
+ * share one supervisor. Players have no TCP listener at all: only a tunnel
+ * connector in the socket's group can deliver their traffic.
+ */
+export async function startSplitNexusServers({
+  host, port, configPath, supervisor, playerSocket, playerOrigin, adminOrigin, audit = null,
+}) {
+  await supervisor.recover?.();
+  const playerAccess = createPlayerAccess();
+  const player = createNexusServer(configPath, { supervisor, surface: "player", origin: playerOrigin, audit, playerAccess });
+  const admin = createNexusServer(configPath, { supervisor, surface: "admin", origin: adminOrigin, playerOrigin, audit, playerAccess });
+  try {
+    await listenOnProtectedSocket(player, playerSocket);
+    await listenOnTcp(admin, port, host);
+  } catch (error) {
+    for (const server of [player, admin]) if (server.listening) server.close();
+    throw error;
+  }
+  return { player, admin };
 }
 
 /**
  * Orderly shutdown: stop accepting connections, end the active game through the
  * normal supervised stop (so no runtime is left behind), then drop connections.
  * A game that cannot be confirmed stopped is reported; the next start verifies
- * it against its ownership record.
+ * it against its ownership record. Accepts one server, or both split servers.
  */
 export async function shutdownNexus(server, supervisor, { closeTimeoutMs = 1_000 } = {}) {
-  const closed = new Promise((resolveClose) => server.close(resolveClose));
-  server.closeIdleConnections?.();
+  const servers = Array.isArray(server) ? server : [server];
+  const closed = Promise.all(servers.map((entry) => new Promise((resolveClose) => entry.close(resolveClose))));
+  for (const entry of servers) entry.closeIdleConnections?.();
   // A keep-alive request may start a game while the first stop is running, so
   // the stop is repeated once the queue has drained.
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -351,8 +532,10 @@ export async function shutdownNexus(server, supervisor, { closeTimeoutMs = 1_000
       console.error("Could not confirm the active game stopped during shutdown:", error);
     }
   }
-  server.closeAllConnections?.();
-  closeUpgradedByServer.get(server)?.();
+  for (const entry of servers) {
+    entry.closeAllConnections?.();
+    closeUpgradedByServer.get(entry)?.();
+  }
   let timer;
   try {
     await Promise.race([closed, new Promise((_, reject) => {
@@ -368,33 +551,64 @@ async function main() {
   const port = Number(process.env.PORT ?? "3000");
   const configPath = resolve(process.env.NEXUS_CONFIG ?? "nexus.config.json");
   const diagnosticWriter = new FileDiagnosticWriter();
-  const diagnostics = new RuntimeDiagnostics({ writer: diagnosticWriter });
+  const auditDirectory = process.env.NEXUS_AUDIT_DIR;
+  const audit = auditDirectory === undefined ? null : await openAuditLog({ directory: auditDirectory });
+  const recordEvent = async (event, fields) => {
+    try { await audit?.record(event, fields); } catch (error) {
+      console.error(`${event} could not be recorded (${error.code ?? error.message}).`);
+    }
+  };
+  const diagnostics = new RuntimeDiagnostics({
+    writer: diagnosticWriter, onStatus: (state) => { void recordEvent("game.status", state); },
+  });
+  // With a runner configured, games may only run there. There is no fallback to
+  // launching them beside Nexus when the runner is unavailable.
+  const runnerDirectory = process.env.NEXUS_GAME_RUNNER;
+  const split = readSplitConfiguration(process.env);
   const supervisor = new RuntimeSupervisor({
+    ...(runnerDirectory === undefined ? {} : {
+      launcher: createIsolatedGameLauncher({ directory: runnerDirectory }),
+      requireDistinctSecurityBoundary: true,
+    }),
     journal: new FileOwnershipJournal(),
     logger: console,
     diagnostics,
   });
-  const server = await startNexusServer({ host, port, configPath, supervisor });
+  const servers = split === null
+    ? [await startNexusServer({ host, port, configPath, supervisor, audit })]
+    : Object.values(await startSplitNexusServers({ host, port, configPath, supervisor, audit, ...split }));
+  await recordEvent("nexus.started", { profile: split === null ? "lan" : "split", isolatedGames: runnerDirectory !== undefined });
   let shuttingDown = false;
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.once(signal, () => {
       if (shuttingDown) return;
       shuttingDown = true;
       console.log(`Received ${signal}; stopping the active game before exit.`);
-      shutdownNexus(server, supervisor).then(
-        async () => { await diagnostics.flush(); process.exit(0); },
-        async (error) => {
+      const finish = async (clean) => {
+        await diagnostics.flush();
+        await recordEvent("nexus.stopped", { signal, clean });
+        await audit?.close().catch(() => undefined);
+        process.exit(clean ? 0 : 1);
+      };
+      shutdownNexus(servers, supervisor).then(
+        () => finish(true),
+        (error) => {
           console.error(error);
-          await diagnostics.flush();
-          process.exit(1);
+          return finish(false);
         },
       );
     });
   }
-  const address = server.address();
-  const actualPort = typeof address === "object" && address !== null ? address.port : port;
-  console.log(`Tabletop Nexus listening on http://${host}:${actualPort}`);
+  if (split === null) {
+    console.log(`Tabletop Nexus listening on http://${host}:${port}`);
+  } else {
+    console.log(`Host controls for ${split.adminOrigin} listening on http://${host}:${port}`);
+    console.log(`Players for ${split.playerOrigin} listening on ${split.playerSocket}`);
+    console.log("Player site: closed until the host opens it");
+  }
   console.log(`Configuration: ${configPath}`);
+  console.log(`Game isolation: ${runnerDirectory === undefined ? "off (games share the Nexus identity)" : `runner at ${runnerDirectory}`}`);
+  console.log(`Audit log: ${auditDirectory ?? "off"}`);
   console.log(`Host runtime diagnostics: ${diagnosticWriter.path}`);
 }
 

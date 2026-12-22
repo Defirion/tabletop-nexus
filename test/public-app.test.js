@@ -92,6 +92,28 @@ test("player portal waits for the host, opens ready games and never offers lifec
   assert.equal(p.controls().some((node) => node.tagName === "a"), false);
 });
 
+test("host page operates the player site, and can still close it while a game action runs or offline", async () => {
+  const running = [library([game("game-a", { status: "running", playUrl: "/games/game-a/" })], { gameId: "game-a", status: "running" }, true)][0];
+  const p = await portal({ ...running, players: { open: false } });
+  const button = () => p.controls().find((node) => node.dataset.focusKey === "players:switch");
+  assert.equal(button().textContent, "Open player site");
+  assert.match(p.text("runtime-status"), /player site is closed/);
+  p.setState({ ...running, players: { open: true } });
+  button().dispatchEvent(new Event("click"));
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(p.calls.find((call) => call.options.method === "POST").path, "/api/players/open");
+  assert.equal(button().textContent, "Close player site");
+  p.setOffline(true);
+  await p.refresh();
+  assert.equal(button().disabled, false, "closing is offered even when the connection looks lost");
+  button().dispatchEvent(new Event("click"));
+  await new Promise((done) => setTimeout(done, 5));
+  assert.match(p.text("action-feedback"), /did not confirm.*Stop the tunnel/);
+
+  const lan = await portal(library([game()]));
+  assert.equal(lan.controls().some((node) => node.dataset.focusKey === "players:switch"), false);
+});
+
 test("portal preserves focus on polling, shows same-origin ready links and pauses controls offline", async () => {
   const p = await portal(library([game()]));
   const start = p.controls().find((node) => node.dataset.focusKey === "game-a:start");

@@ -1,0 +1,78 @@
+# Runs games in their own container instead of beside Nexus. Use WITH compose.yaml:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.isolated.yaml up -d --build
+# The game container has no network, configuration or credentials. Nexus reaches
+# it only through Unix sockets on a shared volume. See deploy/README.md.
+services:
+  nexus:
+    group_add: ["2200"] # may connect to the runner's sockets
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${NEXUS_MEMORY:-512m}
+    pids_limit: 128
+    environment:
+      NEXUS_GAME_RUNNER: /run/nexus-runner
+    depends_on:
+      game-runner:
+        condition: service_healthy
+    volumes:
+      # The game side writes this directory and could point its socket at any
+      # other socket Nexus can see. Nexus's own listeners refuse that; do not
+      # mount a third-party service's socket (such as Docker's) in this container.
+      - type: volume
+        source: runner-socket
+        target: /run/nexus-runner
+        read_only: true
+
+  game-runner:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${NEXUS_IMAGE:-tabletop-nexus:local}
+    command: ["node", "src/runtime/game-runner.js"]
+    user: "1001:2200"
+    # Required: the runner ends its container to clear processes a game left behind.
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${NEXUS_GAME_MEMORY:-1g}
+    memswap_limit: ${NEXUS_GAME_MEMORY:-1g}
+    cpus: ${NEXUS_GAME_CPUS:-2}
+    pids_limit: 128
+    ulimits:
+      nofile: 4096
+    # Linux may otherwise buffer megabytes for every download a visitor starts and
+    # does not read, which exhausts the memory limit and kills the game. This is
+    # loopback only, so small buffers cost no speed.
+    sysctls:
+      net.ipv4.tcp_rmem: "4096 65536 131072"
+      net.ipv4.tcp_wmem: "4096 16384 65536"
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      HOME: /tmp
+      NEXUS_RUNNER_EXCLUSIVE: "1"
+    volumes:
+      - type: bind
+        source: ${NEXUS_HOME:-/srv/homestack/nexus}/games
+        target: /games
+        read_only: true
+      - type: volume
+        source: runner-socket
+        target: /run/nexus-runner
+    healthcheck:
+      test: ["CMD", "node", "src/runtime/game-runner.js", "--probe"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  runner-socket: {}

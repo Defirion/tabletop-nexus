@@ -57,13 +57,22 @@ These are trusted LAN host controls: anyone who can use the portal can operate t
 
 `GET /api/games` adds two optional restart-recovery fields only when they apply: `runtime.recovered: true` marks a runtime left behind by a previous Nexus process (a leftover being cleaned up, or one that could not be confirmed stopped), and a top-level `recovery: { status: "blocked", message }` means a stored ownership record could not be interpreted at all. The `RECOVERY_BLOCKED` action error (409) refuses starts in that state. Process ids, paths, tokens and ownership evidence never appear in the API; the Nexus host console carries the specifics.
 
-### Split player/admin construction seam (N4 in progress)
+### Split player and admin listeners (N4 in progress)
 
 `createNexusServer(configPath, { supervisor, surface, origin })` accepts `lan`
 (the default), `admin` and `player`. Constructing split servers with the same
 supervisor shares lifecycle state; no separate supervisor should be created for
-the player surface. `npm start`, `startNexusServer` and Compose still start only
-the existing LAN surface. The split modes are not a supported remote deployment.
+the player surface. The default start is still the single LAN surface.
+
+Setting `NEXUS_PLAYER_SOCKET`, `NEXUS_PLAYER_ORIGIN` and `NEXUS_ADMIN_ORIGIN` starts
+both split surfaces instead (`startSplitNexusServers`, Linux). Players are served only
+on the protected Unix socket and have no TCP listener; host controls use `HOST`/`PORT`.
+All three settings are required together, the player origin must be HTTPS, the two
+hostnames must differ, and isolated games (`NEXUS_GAME_RUNNER`) are mandatory. Any
+partial combination stops startup, because falling back to the LAN portal would put
+host controls in front of players. `deploy/compose.split.yaml` supplies this profile
+and publishes host controls on the machine's loopback only. It is not yet a supported
+remote deployment: see the open gate items in [`REMOTE-PLAY.md`](REMOTE-PLAY.md).
 
 Both split modes require a canonical HTTP(S) `origin` without a trailing slash,
 path or credentials. Exactly one matching Host is required for HTTP and upgrade
@@ -84,20 +93,128 @@ the configured player Origin; missing/foreign origins fail closed.
 
 The `admin` surface retains LAN host operations and state, with configured-origin
 CSRF checks. It rejects all game proxy routes and upgrades so game content cannot
-execute under the admin browser origin. Its library `publicOrigin` must point at
-the separate player origin for Open/QR links. Private-network restrictions and
-admin audit events remain future profile work; Host/CSRF checks do not authenticate
-a raw local process.
+execute under the admin browser origin. Its Open/QR links always use the player
+origin, whatever the library's `publicOrigin` says. It also refuses requests carrying
+Cloudflare or Tailscale Funnel markers (`CF-Connecting-IP`, `CF-Ray`,
+`Tailscale-Funnel-Request`), so a tunnel pointed at it by mistake exposes nothing;
+that is a safety net, not a replacement for private-network restrictions, which remain
+deployment work. Host/CSRF checks do not authenticate a raw local process.
 
-The protected Linux player Unix socket, socket ownership, distinct game security
-context, denial of admin/provider credentials from that context, and resource/
-network controls remain required before this seam is wired into remote service
-startup. Existing same-identity LAN game launches do not satisfy that boundary.
+#### Player access switch and tunnel
+
+The player surface starts closed on every Nexus start (`src/player-access.js`), so a
+restart or power cut never puts it back online by itself. While closed it answers 503,
+with a fixed page for browsers, and reveals no library or game state; only `/healthz`
+still works. The admin surface opens and closes it with `POST /api/players/open` and
+`/close`, under the same origin and header checks as Start and Stop. Closing destroys
+every player connection, works during a game action and does not wait for the audit log.
+Opening requires an audit record, and never overrides a Close made while that record was
+being written. The game keeps running. The LAN surface has no switch.
+
+`deploy/compose.tunnel.yaml` runs cloudflared as its own Compose project with a read-only
+view of the player socket, so Nexus updates cannot start it and `docker stop
+tabletop-nexus-tunnel` stays in force across reboots. Its grace period is 2 seconds
+instead of 30, or a kill would leave live games connected. It has ordinary bridge
+networking, so a hostile change to the tunnel's settings in Cloudflare could reach the
+LAN; restricting that is VM firewall work. Host controls are bound to the VM's loopback,
+outside that network. Operation and checks: [`deploy/TUNNEL.md`](../deploy/TUNNEL.md).
+
+#### Player limits
+
+The player surface alone is limited (`src/player-limits.js`); LAN and admin are not.
+Visitors are grouped by `CF-Connecting-IP`, trustworthy only because nothing but the
+tunnel connector can open the player socket. IPv6 visitors are grouped by /64, and
+requests without a usable address share one allowance. This is not identity: friends
+behind one home router count as one visitor, so the values allow for a whole table.
+
+| Limit | Per visitor | Everyone | When exceeded |
+| --- | --- | --- | --- |
+| Requests | 3,000 at once, then 50/s | - | 429 |
+| Unknown, malformed or forbidden routes | each costs 20 requests | - | 429 sooner |
+| Requests in progress | 384 | 1,024 | 429 |
+| WebSockets and event streams | 32 | 128 | 429 |
+| Request body | 256 KiB | - | 413 |
+| WebSocket message / rate | 64 KiB / 240 at once, then 60/s per connection | - | that connection closes |
+| Waiting | headers 10 s, whole request 30 s, stalled download 30 s, silent connection 150 s | - | connection closes |
+
+WebSocket frames are checked as they pass, never decoded or stored; unmasked frames,
+reserved bits and other protocol errors also close the connection. The limits do not
+cap download bandwidth, and many addresses acting together can still use up the shared
+slots: that is the job of the edge provider.
+
+The runner container also caps kernel TCP buffers. Without that cap, one visitor
+leaving a few hundred downloads unread filled its memory limit and ended the game for
+everyone. The deployment test repeats this attack with about a thousand downloads.
+
+#### Audit log
+
+`NEXUS_AUDIT_DIR` enables two append-only JSON Lines files, private to the Nexus user.
+It is optional on the LAN profile and mandatory with split listeners.
+
+- `admin-audit.jsonl`: Nexus start/stop, every Start/Stop request and its outcome (linked
+  by `requestId`), and each game status change, including crashes, plus each opening and closing of the player site.
+- `security-events.jsonl`: refused traffic, counted per kind once a minute with up to ten
+  source addresses. It is separate and summarised so that an attacker can neither fill
+  the disk nor push host actions out of rotation.
+
+Each record is flushed to disk. Each file is kept to five parts of 5 MB. If a request
+cannot be recorded, starting a game or opening the player site is refused
+(`AUDIT_UNAVAILABLE`). Stop and Close still work, because neither may depend on disk space. Startup fails if the log is unusable.
+Records hold no cookies, tokens, headers or game content. `reportedUser` comes from
+Tailscale Serve and is evidence, not authentication: a process on the machine itself
+could forge it. Anyone controlling the Nexus account or the machine can also edit the
+files, so copy them elsewhere if they must serve as independent evidence.
+
+The game side is the isolated game runner below; same-identity LAN game launches do
+not satisfy that boundary. Every request Nexus sends to a game carries `X-Nexus-Hop`,
+and every Nexus listener refuses requests that have it.
+
+### Isolated game runner
+
+By default games are child processes of Nexus and share its identity, files and
+network. With `NEXUS_GAME_RUNNER` set to a socket directory (Linux only), Nexus
+instead asks a separate runner process to launch them, and refuses any launcher
+that does not declare a distinct security boundary. If the runner is unavailable
+the start fails; Nexus never falls back to launching the game beside itself.
+
+`deploy/compose.isolated.yaml` supplies the boundary. The runner container has its
+own UID (1001), **no network**, a read-only root, no capabilities, no privilege
+escalation, memory/CPU/process/file limits, and only two mounts: the read-only game
+folders and a socket volume. It has no Nexus configuration, state, credentials or
+Docker socket. Nexus joins group 2200 to connect to the sockets and mounts that
+volume read-only. Connections only ever go from Nexus to the runner.
+
+- **Control socket** (`control.sock`): one JSON object per line. One connection owns
+  one launch. The runner uses the ordinary Linux launcher inside its container, so
+  games still receive `HOST`, `PORT`, `BASE_PATH` and a launch token and bind
+  loopback; the game contract is unchanged.
+- **Game socket** (one randomly named socket per launch): the runner joins each
+  connection to the game's loopback port. The readiness check and the player proxy
+  use it, so HTTP, SSE and WebSocket behave as before and a stale connection cannot
+  reach a later game.
+
+Closing the control connection ends the game, so a killed Nexus leaves nothing
+running and needs no ownership record. The runner admits the next launch only after
+the previous game is gone. If a game leaves a process outside its process group, the
+runner exits: its container dies with everything in it and Docker restarts it, while
+Nexus retries for up to 15 seconds. If the runner does not confirm a stop, Nexus
+reports a cleanup failure and keeps the active slot, as with any unresolved runtime.
+Games are never restarted automatically, so a crashing game cannot loop.
+
+The game and the runner share a UID. A compromised game can therefore disrupt the
+runner or replace its sockets, and Nexus treats everything it reads from them as
+untrusted: messages are size-limited and typed, and a control path that is not a
+socket is refused. A game that replaces its own socket with a link to the player
+socket gets a refusal, because of the hop marker above. Other services do not know
+that marker, so never mount a third-party socket (such as Docker's) in the Nexus
+container. Isolation does not separate one game
+from another's files, and the kernel is shared with the host VM.
 
 ### Standalone tunnel connection check
 
 `src/ingress-check.js` is a separate entry point for preparing cloudflared before
-remote gameplay is supported. It imports only Node built-ins and serves fixed
+remote gameplay is supported. It imports only Node built-ins and the shared
+Unix-socket rules in `src/unix-socket.js`, and serves fixed
 GET/HEAD `/` and `/healthz` responses, with exact Host validation, bounded HTTP
 connections/timeouts/headers and Nexus-owned security headers. Every game/admin
 route and upgrade is rejected. It loads no registry, supervisor, launcher,

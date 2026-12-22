@@ -499,6 +499,48 @@ Game authors should therefore avoid unbounded resource use and design games to o
 
 See `docs/DEPLOYMENT-MODEL.md` for resource qualification and `docs/REMOTE-PLAY.md` for proxy/security limits.
 
+## Asset and download budget
+
+Guidance, not a compatibility requirement: Nexus does not measure or enforce it. Over internet play, every player's download leaves through the host's home upload link, so a whole table opening a game together multiplies its size. Eight phones fetching 5 MB each is 40 MB, about 16 seconds of a 20 Mbps uplink; at 2 MB each it is about 6 seconds.
+
+Budget what one phone downloads, not the size of the repository or build folder:
+
+| Measure, per phone | Aim for | Look for a cause above |
+| --- | --- | --- |
+| Landing page, empty cache | 1 MB | 2 MB |
+| Landing page through the first turn, empty cache | 2 MB | 5 MB |
+| Reload or reconnect, warm cache | 100 KB | 500 KB |
+| Everything a full session can load | 10 MB | 20 MB |
+| Files through the first turn | 100 | 240 |
+| One card, tile, or icon image | 150 KB | 300 KB |
+| One full-board or background image | 300 KB | 600 KB |
+
+Going over is acceptable for a stated reason. In rough order of payoff:
+
+1. **Cache.** Put a content hash in asset filenames and serve them with `Cache-Control: public, max-age=31536000, immutable`. Serve HTML and unhashed files with `no-cache` plus an `ETag`, and answer a matching `If-None-Match` with `304`; `no-cache` without a validator downloads the whole file again. Never replace a hashed file in place under its old name: browsers that already have it will not ask again. Keep `no-store` for API responses and `/__nexus/status`. Nexus passes a game's cache headers through unchanged.
+2. **Compress text.** Serve JS, CSS, JSON, and SVG with gzip or Brotli. Do not compress event streams or already-compressed images.
+3. **Size images for the screen.** Export at about twice the largest displayed CSS size: usually at most 1024 px on the long edge for cards and tiles, and 2048 px for a full board. Use WebP at quality 80-86, and lossless WebP only for small flat lettering or icons.
+4. **Load late.** Fetch only what the current screen needs, then the rest during play. Load each image once and reuse it.
+5. **Ship only what players use.** Keep lossless masters, mocks, and lab pages out of the production build. Generate delivery images with a repeatable script and make the build or a test fail when one is stale.
+
+To measure, open the game with an empty cache, play to the first turn, and run this in the browser console. Reload normally and run it again for the warm figure.
+
+```js
+const r = performance.getEntriesByType("resource");
+console.log(r.length, "files,", Math.round(r.reduce((sum, e) => sum + e.transferSize, 0) / 1024), "KB");
+```
+
+Browsers record only the first 250 files by default; a count of 250 means the result is incomplete.
+
+Reference measurements, 22 December 2026, local builds on desktop Chromium:
+
+| Game | Landing page | Through the first turn | Reload during play |
+| --- | --- | --- | --- |
+| Captain Flip | 55 KB, 5 files | 277 KB, 21 files | 5 KB |
+| Pirate Island | 794 KB, 51 files | 1.7 MB, 77 files | 18 KB |
+
+Before Pirate Island had cache validators and text compression, the same WebP art cost 5.1 MB through the first turn and 3.9 MB on every reload, because one 458 KB card back was fetched five times. Fix delivery before shrinking images further.
+
 ## Planning checklist
 
 When planning or adapting a Nexus game, answer these questions in that game's own plan/requirements:
@@ -528,6 +570,7 @@ When planning or adapting a Nexus game, answer these questions in that game's ow
 - Are browser storage/cookies scoped sensibly?
 - Does the game need outbound internet access or unusual host capability?
 - Can the runtime operate within the measured resource/proxy ceilings of supported deployment profiles?
+- What does one phone download through the first turn, and on a reload, against the asset and download budget?
 - Which checks belong in the reusable Nexus seam tests versus the game's own verifier?
 
 ## Compatibility tests worth planning early

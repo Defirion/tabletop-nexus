@@ -1,7 +1,8 @@
 # Docker deployment (homelab LAN profile)
 
-To prepare a future Cloudflare installation alongside this service, follow
-[CLOUDFLARE.md](CLOUDFLARE.md). Its separate Unix-socket connection test runs no
+To connect players over the internet, set up the [split profile](#separate-players-from-host-controls)
+and then follow [TUNNEL.md](TUNNEL.md), which also covers how to turn access off. To test
+Cloudflare without it, use [CLOUDFLARE.md](CLOUDFLARE.md). That separate Unix-socket connection test runs no
 games, publishes no TCP ports and starts no connector by default. It leaves this
 working LAN profile separate; playable remote deployment remains gated.
 
@@ -13,7 +14,7 @@ updates/rollback and backups. Copyable VM settings are in
 
 Nexus runs as one container. Games are **not** in the image: they are git clones on the host, bind-mounted read-only at `/games`. Nexus re-reads its config and every `boardgame.json` on each library request, so adding or updating a game needs neither a rebuild nor a Nexus restart.
 
-This is the LAN profile. Games run as child processes inside the Nexus container under the same user, which is the current trusted-LAN model. It is not a supported remote-play deployment; see [`../docs/REMOTE-PLAY.md`](../docs/REMOTE-PLAY.md).
+This is the LAN profile. By default games run as child processes inside the Nexus container under the same user, which is the original trusted-LAN model; [Isolate games from Nexus](#isolate-games-from-nexus) moves them into their own container. It is not a supported remote-play deployment; see [`../docs/REMOTE-PLAY.md`](../docs/REMOTE-PLAY.md).
 
 ## Host layout
 
@@ -113,6 +114,79 @@ New-NetFirewallRule -Name 'TabletopNexus-LAN' -DisplayName 'Tabletop Nexus (priv
 ```
 
 Ping uses a separate ICMP rule; a failed ping alone does not establish that the portal port is blocked. The 10 October 2026 Docker Desktop mobile run passed after scoped TCP 8400 and ICMP echo rules were enabled on the host's Private Wi-Fi interface.
+
+## Isolate games from Nexus
+
+Add the second Compose file to run games in a locked-down container of their own, with no network and no access to Nexus's configuration or controls:
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.isolated.yaml up -d --build
+```
+
+Stop the active game first, because Nexus is recreated. Use **both** `-f` options in every later command for this installation; leaving the second one out returns games to the Nexus container. The Nexus log confirms the mode: `Game isolation: runner at /run/nexus-runner`.
+
+Nothing changes for players, `update-game.sh` or the game folders, whose files must stay world-readable (the default `umask 022`). A game that needs internet access will not work in this profile.
+
+Optional settings: `NEXUS_GAME_MEMORY` (default `1g`), `NEXUS_GAME_CPUS` (default `2`) and `NEXUS_MEMORY` for Nexus itself (default `512m`). These are starting points, not measured needs. A game that exceeds its memory limit stops and the portal reports it.
+
+If games will not start, check `docker compose -f deploy/compose.yaml -f deploy/compose.isolated.yaml ps`: `game-runner` should be healthy. It restarts itself when a game leaves processes behind. Both containers must use the same image; recreate them together. To go back, stop the game and run the original single-file command with `--remove-orphans`.
+
+This closes one part of the [remote-play gate](../docs/REMOTE-PLAY.md); it does not make the portal safe to publish.
+
+## Separate players from host controls
+
+This prepares the arrangement remote play needs, including limits on what one visitor can demand and an audit log. **Do not share a public address yet:** the kill switches and the rest of the [remote-play gate](../docs/REMOTE-PLAY.md) have not been tested on a deployed machine. The player site starts closed every time Nexus starts; **Open player site** on the host page lets people in, and **Close player site** disconnects everyone. Until a tunnel is connected, players cannot reach this profile from a browser, so keep using the LAN profile for actual play.
+
+It needs isolated games and Docker Compose 2.24 or newer. Add two settings to the environment file you use for Compose:
+
+```bash
+# The address players will use. HTTPS only, no trailing slash.
+NEXUS_PLAYER_ORIGIN=https://play.example.com
+# The private address you will open for Start/Stop. A different hostname.
+NEXUS_ADMIN_ORIGIN=https://nexus-vm.your-tailnet.ts.net
+```
+
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.isolated.yaml -f deploy/compose.split.yaml up -d --build
+```
+
+| | Players | Host controls |
+| --- | --- | --- |
+| Reached through | Unix socket in the `player-socket` volume, group 2100 only | `127.0.0.1:8400` on this machine |
+| Can start or stop games | No | Yes |
+| Serves game pages | Yes | No; links lead to the player address |
+
+The next step, connecting the player socket to the internet, is in [TUNNEL.md](TUNNEL.md).
+
+`NEXUS_BIND_IP` no longer applies: the portal leaves your LAN. To open host controls from your own devices, install Tailscale on this machine, enable HTTPS certificates for the tailnet, and run:
+
+```bash
+sudo tailscale serve --bg --https=443 127.0.0.1:8400
+sudo tailscale serve status
+```
+
+`status` must describe it as available within your tailnet only. Never use `tailscale funnel`, which publishes to the internet; Nexus refuses Funnel and Cloudflare traffic on this address as a safety net. Limit who can reach the machine with Tailscale access rules: everyone who can open this address can operate Nexus. Turn it off with `sudo tailscale serve --https=443 127.0.0.1:8400 off`.
+
+A `403` from host controls usually means the address in the browser differs from `NEXUS_ADMIN_ORIGIN`. If Nexus will not start, its log names the missing or conflicting setting. `update-game.sh` works unchanged.
+
+Nexus and the game may each use up to 1 GB of memory in this profile (`NEXUS_MEMORY`, `NEXUS_GAME_MEMORY`). Do not lower these without repeating the deployment tests: they are what keeps a flood of unread downloads from ending the game.
+
+### Read the audit log
+
+```bash
+# Who started or stopped a game or opened the player site, and any crashes
+docker exec tabletop-nexus tail -n 20 /var/lib/nexus-audit/admin-audit.jsonl
+# Refused traffic, summarised once a minute
+docker exec tabletop-nexus tail -n 20 /var/lib/nexus-audit/security-events.jsonl
+```
+
+An empty second file is normal. `player.request-rate` or `player.active-requests` from one address means one visitor was slowed down; if it is a friend's address during normal play, the limits in `src/player-limits.js` are too tight. The files contain Tailscale user names and, for refused traffic, visitors' IP addresses, so treat copies as personal data.
+
+The log lives in the `audit-log` volume and survives updates. `docker compose down -v` deletes it. If Nexus says it could not write its audit log, check free disk space; Stop keeps working meanwhile. To keep a copy:
+
+```bash
+docker cp tabletop-nexus:/var/lib/nexus-audit ./nexus-audit-$(date +%F)
+```
 
 ## Update Nexus itself
 

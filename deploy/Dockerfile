@@ -15,7 +15,16 @@ ENV NODE_ENV=production \
     PORT=3000 \
     NEXUS_CONFIG=/config/nexus.config.json
 
-# The image's built-in unprivileged user. Games launched by Nexus inherit it.
+# Mount points for sockets shared between containers. A new volume copies this
+# ownership. Runner (compose.isolated.yaml): 1001 writes, group 2200 connects.
+# Players (compose.split.yaml): Nexus writes, group 2100 connects. The audit log
+# is private to Nexus.
+RUN install -d -o 1001 -g 2200 -m 0750 /run/nexus-runner \
+  && install -d -o 1000 -g 2100 -m 0750 /run/nexus-player \
+  && install -d -o 1000 -g 1000 -m 0700 /var/lib/nexus-audit
+
+# The image's built-in unprivileged user. Without the isolated profile, games
+# launched by Nexus inherit it.
 USER node
 EXPOSE 3000
 

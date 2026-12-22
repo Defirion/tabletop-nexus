@@ -1,5 +1,9 @@
 # Prepare Cloudflare Tunnel on the public-services VM
 
+**To connect the real player site, follow [TUNNEL.md](TUNNEL.md) instead.** It starts
+closed, so it doubles as the connection check. This older page remains for testing
+Cloudflare on a machine where the split Nexus profile is not running.
+
 This prepares a **connection check**, alongside the working LAN service. It does
 not publish playable games. The new process has no game/config mounts, runtime
 launcher or admin routes, and no TCP listener. The existing Nexus Compose project

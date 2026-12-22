@@ -16,6 +16,7 @@ const errors = {
   LIFECYCLE_BUSY: "Another game action is in progress. Wait for its status to update.",
   RUNTIME_CHANGED: "The active game changed. Review its current status and try again.",
   RECOVERY_BLOCKED: "Nexus cannot start a game until it has sorted out a runtime record left by its previous run. See the notice above and the Nexus host console.",
+  AUDIT_UNAVAILABLE: "Nexus could not write its audit log, so it did not start the game. Check free disk space and the Nexus host console.",
   LIFECYCLE_FAILED: "The game action failed. Review its status below; further details are in the Nexus host console.",
 };
 // Fixed tilt per library slot, so the loose scatter of boxes is stable across renders.
@@ -28,6 +29,7 @@ const QR_THEME = { quietZone: 3, dark: "#2b1a0e", finder: "#234a3f", light: "#fb
 const MEEPLE = '<svg viewBox="0 0 24 32"><circle cx="12" cy="7" r="5.5"/><path d="M6 14.5h12c0 4-1.6 6.2-2.8 8.2 2.2 1 3.8 3 3.8 6.3H5c0-3.3 1.6-5.3 3.8-6.3C7.6 20.7 6 18.5 6 14.5z"/></svg>';
 let library = { games: [], runtime: null, busy: false };
 let pending = null;
+let accessPending = false;
 let unavailable = false;
 let lastRender = "";
 // Game this tab last started or saw running; keep its failure on the table.
@@ -185,7 +187,7 @@ async function copyLink(key, href, label) {
     clearStaleFeedback();
     return;
   }
-  feedbackRoot.textContent = `The ${label} link was copied. Paste it to anyone on this network.`;
+  feedbackRoot.textContent = `The ${label} link was copied. ${library.players ? "Paste it to your friends." : "Paste it to anyone on this network."}`;
   copied = key;
   clearStaleFeedback();
   clearTimeout(copiedTimer);
@@ -321,6 +323,9 @@ function renderTable(game, locked) {
       actions.append(link);
       if (globalThis.nexusQr) pad.append(qrTicket(label, link.href, `${game.id}:${kind}`));
     }
+    if (library.players && !library.players.open) {
+      pad.append(textElement("p", "pad-note", "These links show a closed page until you open the player site."));
+    }
     if (globalThis.nexusQr && isLoopback(playerUrl(game.playUrl))) {
       pad.append(textElement("p", "pad-note bad",
         "This portal was opened through a local-only address, so other devices cannot use these codes. Open the portal at the host's LAN address instead."));
@@ -363,9 +368,23 @@ function banner(text, bad) {
   return textElement("p", bad ? "banner bad" : "banner", text);
 }
 
+// The host's switch for the public player site. Closing stays available while a
+// game action runs or the connection to Nexus looks lost.
+function playerAccessNote() {
+  const { open } = library.players;
+  const note = banner(open ? "The player site is open to your friends." : "The player site is closed. Friends see a closed page.", false);
+  const button = textElement("button", open ? "token red" : "token brass", open ? "Close player site" : "Open player site");
+  button.type = "button";
+  button.dataset.focusKey = "players:switch";
+  button.disabled = accessPending || (unavailable && !open);
+  button.addEventListener("click", () => void setPlayerAccess(open ? "close" : "open"));
+  note.append(button);
+  return note;
+}
+
 function render() {
   clearStaleFeedback();
-  const signature = JSON.stringify({ library, pending, unavailable, copied, lastStarted });
+  const signature = JSON.stringify({ library, pending, accessPending, unavailable, copied, lastStarted });
   // Leave focused controls in place on unchanged polling responses.
   if (signature === lastRender) return;
   lastRender = signature;
@@ -383,7 +402,7 @@ function render() {
   }
   statusRoot.textContent = unavailable ? "Connection lost · Controls paused"
     : `${library.games.length} ${library.games.length === 1 ? "box" : "boxes"} in the library${locked ? " · Updating…" : ""}`;
-  runtimeRoot.replaceChildren();
+  runtimeRoot.replaceChildren(...(library.players ? [playerAccessNote()] : []));
   if (unavailable) {
     const note = banner(library.surface === "player"
       ? "The connection dropped. Refresh to check when the game is available again."
@@ -498,6 +517,38 @@ async function runAction(gameId, operation) {
     pending = null;
     refreshSequence += 1;
     // Let a pre-completion poll finish, then request the definitive state.
+    if (refreshInFlight !== null) await refreshInFlight;
+    await refresh();
+  }
+}
+
+async function setPlayerAccess(operation) {
+  if (accessPending) return;
+  accessPending = true;
+  feedbackSequence += 1;
+  feedbackContext = null;
+  refreshSequence += 1;
+  feedbackRoot.textContent = operation === "open" ? "Opening the player site…" : "Closing the player site…";
+  render();
+  try {
+    const response = await fetch(`/api/players/${operation}`, {
+      method: "POST", headers: { "x-nexus-action": "1" }, signal: AbortSignal.timeout(10_000),
+    });
+    const result = await response.json();
+    feedbackRoot.textContent = response.ok
+      ? (operation === "open" ? "The player site is open." : "The player site is closed and everyone was disconnected.")
+      : ({
+        AUDIT_UNAVAILABLE: "Nexus could not write its audit log, so the player site stays closed. Check free disk space and the Nexus host console.",
+        PLAYERS_CHANGED: "The player site was changed from another device. Check its status and try again.",
+        ACTION_FORBIDDEN: errors.ACTION_FORBIDDEN,
+      }[result.error] ?? "The player site could not be changed. Check its status and try again.");
+  } catch {
+    feedbackRoot.textContent = operation === "close"
+      ? "Nexus did not confirm that the player site closed. Stop the tunnel on the server or in Cloudflare instead."
+      : "The connection was interrupted. Check the player site's status before trying again.";
+  } finally {
+    accessPending = false;
+    refreshSequence += 1;
     if (refreshInFlight !== null) await refreshInFlight;
     await refresh();
   }

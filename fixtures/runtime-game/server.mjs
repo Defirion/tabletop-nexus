@@ -150,6 +150,12 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  if (requestUrl.pathname === "/slow-body") {
+    response.writeHead(200, { "content-type": "application/octet-stream" });
+    response.write("first bytes, then silence");
+    return;
+  }
+
   if (requestUrl.pathname === "/partial-response") {
     response.writeHead(200, { "content-type": "text/plain", "content-length": "20" });
     response.write("short");

@@ -166,6 +166,28 @@ Open the VM LAN URL on a phone, choose **Start**, then use the game QR/link.
 Captain Flip also offers **Open board display**. Stop/switch in the portal when
 changing games. No game listener or additional game port needs publishing.
 
+## Isolate the games
+
+Recommended once the games work: run them in their own container with no network and
+no access to Nexus. Stop the active game, then redefine `dc` to include the second
+Compose file, and use this version from now on:
+
+```bash
+dc() {
+  docker compose --env-file "$NEXUS_HOME/compose.env" \
+    -f "$NEXUS_REPO/deploy/compose.yaml" -f "$NEXUS_REPO/deploy/compose.isolated.yaml" "$@"
+}
+dc config --quiet
+dc up -d --no-build --pull never --wait
+dc ps
+dc logs nexus | grep 'Game isolation'
+```
+
+The image must be built from a revision containing `compose.isolated.yaml`; follow
+[Updates and rollback](#updates-and-rollback) first if it is older. Expect two healthy
+containers. Limits, troubleshooting and going back are covered in
+[README.md](README.md#isolate-games-from-nexus).
+
 ## Keep it running
 
 Three existing controls make this always-on: Proxmox starts the VM, Debian starts
