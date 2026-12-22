@@ -97,6 +97,11 @@ switches, using a stand-in connector, and confirms the game and host controls co
 The real connector was only run without a network. No live tunnel, Cloudflare setting or
 VM has been tested.
 
+**Isolated profile live on the VM 22 December 2026** (`748bd38`). Both games start, load
+and stop there; no full game, phone or reboot check yet. The split profile waits for the
+tunnel, because it ends LAN play. The homelab runs Tailscale on its firewall, so host
+controls will arrive through that and not Tailscale Serve on the VM.
+
 Next: follow [`deploy/TUNNEL.md`](../deploy/TUNNEL.md) on the VM under a test hostname,
 exercise all three kill switches first, then work through the remaining gate.
 Expected-player counts and anomaly warnings in the portal (section 7) are still unbuilt.
