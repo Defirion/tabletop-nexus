@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createGameProxy, parsePublicGameRoute } from "./game-proxy.js";
@@ -97,6 +98,32 @@ function isPortalAction(request, origin = `http://${request.headers.host}`) {
       || request.headers["sec-fetch-site"] === "same-origin");
 }
 
+// DNS rebinding: a website can point its own hostname at this LAN address, so its
+// Origin and Host agree and the origin check alone passes. A browser reaching
+// Nexus by address, localhost, a dotless local name or the configured public
+// hostname cannot be on such a site; any other hostname is refused.
+async function isLanActionHost(request, configPath) {
+  const host = request.headers.host ?? "";
+  let hostname;
+  try {
+    if (/[^a-z0-9.:[\]_-]/i.test(host)) return false;
+    hostname = new URL(`http://${host}`).hostname.replace(/\.$/, "");
+  } catch {
+    return false;
+  }
+  if (hostname === "") return false;
+  if (isIP(hostname.replace(/^\[|\]$/g, "")) !== 0 || !hostname.includes(".")
+    || hostname.endsWith(".localhost")) return true;
+  try {
+    const { publicOrigin } = await loadLibraryConfiguration(configPath);
+    return publicOrigin !== undefined
+      && new URL(publicOrigin).hostname.replace(/\.$/, "") === hostname;
+  } catch {
+    // An unreadable library names no trusted hostname; addresses still work.
+    return false;
+  }
+}
+
 export function createNexusServer(configPath, {
   supervisor = new RuntimeSupervisor(),
   loadGameLibrary = loadLibrary,
@@ -192,7 +219,8 @@ export function createNexusServer(configPath, {
       // never normalize into a lifecycle action.
       const action = /^\/api\/games\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(start|stop)$/.exec(request.url ?? "");
       if (surface !== "player" && method === "POST" && action !== null) {
-        if (!isPortalAction(request, surface === "admin" ? origin : undefined)) {
+        if (!isPortalAction(request, surface === "admin" ? origin : undefined)
+          || (surface === "lan" && !await isLanActionHost(request, configPath))) {
           sendJson(response, 403, { error: "ACTION_FORBIDDEN" });
           return;
         }

@@ -11,7 +11,7 @@ const labels = {
   stopping: "Stopping…", stopped: "Stopped", failed: "Failed",
 };
 const errors = {
-  ACTION_FORBIDDEN: "This action was refused. Open the portal directly from the Nexus address and try again.",
+  ACTION_FORBIDDEN: "This action was refused. Open the portal by its IP address or its configured public address and try again.",
   GAME_NOT_FOUND: "This game is no longer in the library. Refresh and choose another game.",
   LIFECYCLE_BUSY: "Another game action is in progress. Wait for its status to update.",
   RUNTIME_CHANGED: "The active game changed. Review its current status and try again.",

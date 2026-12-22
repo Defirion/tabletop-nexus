@@ -131,6 +131,42 @@ test("portal refuses cross-origin, simple, non-POST and aliased lifecycle reques
   assert.equal(supervisor.getActiveRuntime(), null);
 });
 
+test("LAN lifecycle actions refuse rebound hostnames but accept addresses, local names and the configured host", async (t) => {
+  const { configPath, origin, supervisor } = await setup(t);
+  const { request } = await import("node:http");
+  const { port } = new URL(origin);
+  const send = (operation, host) => new Promise((resolve, reject) => {
+    const active = supervisor.getActiveRuntime();
+    const req = request({ host: "127.0.0.1", port, method: "POST", path: `/api/games/game-a/${operation}`, agent: false,
+      headers: { host, origin: `http://${host}`, "sec-fetch-site": "same-origin", "x-nexus-action": "1",
+        "x-nexus-active-game": active?.gameId ?? "", "x-nexus-runtime-revision": active?.revision ?? "" },
+    }, (response) => { response.resume(); response.once("end", () => resolve(response.statusCode)); });
+    req.once("error", reject);
+    req.end();
+  });
+  const refused = ["attacker.test", `attacker.test:${port}`, "127.0.0.1.attacker.test", "localhost.attacker.test",
+    "nexus.home.test.attacker.test", "attacker.test.", "user@127.0.0.1", ""];
+  for (const host of [...refused, "nexus.home.test:8400"]) {
+    assert.equal(await send("start", host), 403, `start via ${host}`);
+  }
+  assert.equal(supervisor.getActiveRuntime(), null);
+
+  const games = [{ path: "game-a" }, { path: "game-b" }];
+  await writeFile(configPath, JSON.stringify({ games, publicOrigin: "http://nexus.home.test:8400" }));
+  assert.equal(await send("start", "nexus.home.test:8400"), 200);
+  for (const host of refused) assert.equal(await send("stop", host), 403, `stop via ${host}`);
+  assert.equal(supervisor.getActiveRuntime().status, "running");
+  // Repeated Start of the running game is idempotent, so each host is accepted in turn.
+  for (const host of ["192.168.10.210:8400", "[fd00::1]:8400", "localhost:8400", "nexus.localhost", "nexusvm:8400", "NEXUS.home.test"]) {
+    assert.equal(await send("start", host), 200, `start via ${host}`);
+  }
+  // Broken configuration trusts no hostname, but Stop stays available by address.
+  await writeFile(configPath, "not json");
+  assert.equal(await send("stop", "nexus.home.test:8400"), 403);
+  assert.equal(await send("stop", "192.168.10.210:8400"), 200);
+  assert.equal(supervisor.getActiveRuntime(), null);
+});
+
 test("portal reports startup progress, rejects overlap and rejects stale host actions", async (t) => {
   const { action, library, supervisor } = await setup(t, { args: ["--ready-delay-ms=400"] });
   const starting = action("game-a", "start");

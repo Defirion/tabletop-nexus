@@ -12,11 +12,18 @@ const HOP_BY_HOP_HEADERS = new Set([
   "transfer-encoding",
   "upgrade",
 ]);
+// Client attribution and URL overrides that proxies set and frameworks may trust.
+// Nexus derives none of them, so any copy came from the client.
 const UNTRUSTED_FORWARDING_HEADERS = new Set([
   "forwarded",
-  "cf-connecting-ip",
-  "cf-ray",
+  "true-client-ip",
+  "x-client-ip",
+  "x-cluster-client-ip",
+  "x-original-url",
+  "x-real-ip",
+  "x-rewrite-url",
 ]);
+const UNTRUSTED_FORWARDING_PREFIXES = ["cf-", "x-forwarded-", "x-original-forwarded-"];
 
 function asciiEqualsIgnoreCase(value, expected) {
   if (value.length !== expected.length) {
@@ -140,7 +147,7 @@ function proxyRequestHeaders(headers, upgrade) {
       || HOP_BY_HOP_HEADERS.has(lowerName)
       || connectionNames.has(lowerName)
       || UNTRUSTED_FORWARDING_HEADERS.has(lowerName)
-      || lowerName.startsWith("x-forwarded-")
+      || UNTRUSTED_FORWARDING_PREFIXES.some((prefix) => lowerName.startsWith(prefix))
       || lowerName === "sec-websocket-extensions"
     ) {
       continue;

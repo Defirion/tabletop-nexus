@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { globalAgent, request as httpRequest } from "node:http";
+import { createServer, globalAgent, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,6 +11,7 @@ import { loadLibrary } from "../src/registry.js";
 import { verifyPublicGameCompatibility } from "../src/game-compatibility.js";
 import { RuntimeSupervisor } from "../src/runtime/supervisor.js";
 import { createNexusServer } from "../src/server.js";
+import { createGameProxy, parsePublicGameRoute } from "../src/game-proxy.js";
 
 const fixtureRoot = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -198,6 +199,52 @@ test("single-port HTTP routing strips BASE_PATH and preserves ordinary game rout
   }
 
   assert.equal((await fetch(`${origin}/games/not-registered/`)).status, 404);
+});
+
+test("client-supplied attribution and URL-override headers never reach a game over HTTP or WebSocket", async (t) => {
+  const seen = [];
+  const backend = createServer((request, response) => { seen.push(request.headers); response.end("ok"); });
+  backend.on("upgrade", (request, socket) => {
+    seen.push(request.headers);
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  });
+  const { port } = new URL(await listen(backend));
+  t.after(() => close(backend));
+  const proxy = createGameProxy({
+    configPath: "unused",
+    loadLibrary: async () => [{ manifest: { id: "game" } }],
+    supervisor: { acquireActiveRuntime: () => ({ host: "127.0.0.1", port: Number(port), release() {} }) },
+  });
+  const front = createServer((request, response) => proxy.handleHttp(request, response, parsePublicGameRoute(request.url)));
+  front.on("upgrade", (request, socket, head) => proxy.handleUpgrade(request, socket, head, parsePublicGameRoute(request.url)));
+  const origin = await listen(front);
+  t.after(() => close(front));
+
+  const spoofed = Object.fromEntries([
+    "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Original-Forwarded-For", "X-Real-IP", "X-Client-IP",
+    "X-Cluster-Client-IP", "True-Client-IP", "CF-Connecting-IP", "CF-Connecting-IPv6", "CF-Pseudo-IPv4",
+    "CF-IPCountry", "CF-Visitor", "CF-Ray", "X-Original-URL", "X-Rewrite-URL",
+  ].map((name) => [name, "spoofed"]));
+  const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+  for (const extra of [{}, upgrade]) {
+    await new Promise((resolve, reject) => {
+      const request = httpRequest(`${origin}/games/game/`, { agent: false,
+        headers: { ...spoofed, "x-real-ipx": "kept", "x-game-token": "kept", cookie: "seat=1", ...extra } }, (response) => {
+        response.resume();
+        response.once("end", resolve);
+      });
+      request.once("error", reject);
+      request.end();
+    });
+  }
+  assert.equal(seen.length, 2);
+  for (const headers of seen) {
+    assert.equal(Object.values(headers).includes("spoofed"), false, JSON.stringify(headers));
+    assert.equal(headers["x-game-token"], "kept");
+    assert.equal(headers["x-real-ipx"], "kept");
+    assert.equal(headers.cookie, "seat=1");
+  }
+  assert.equal(seen[1].upgrade, "websocket");
 });
 
 test("proxied requests leave no listeners behind on pooled backend sockets", async (t) => {

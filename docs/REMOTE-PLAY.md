@@ -321,8 +321,9 @@ Forwarded
 X-Forwarded-For
 X-Forwarded-Host
 X-Forwarded-Proto
-CF-Connecting-IP
-CF-Ray
+X-Real-IP
+True-Client-IP
+CF-*
 ```
 
 Use one canonical client-attribution source for rate/security telemetry.

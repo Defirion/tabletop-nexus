@@ -100,6 +100,8 @@ Use **Stop game** or **Switch to this game** to change runtimes. The portal asks
 
 A failed startup shows **Didn’t start**. A running game that exits shows **Game stopped unexpectedly** and can be started again for a new session. Unresolved cleanup shows **Cleanup needs attention** and keeps starts paused. Success feedback clears when refreshed state no longer supports it.
 
+Start and Stop work when you open the portal by IP address, `localhost`, a dotless name such as `http://nexusvm:8400`, or the hostname in `publicOrigin`. Other hostnames are refused so that a website cannot aim its own name at your Nexus. To use a name such as `nexus.home.arpa`, set it as `publicOrigin`.
+
 The portal is for a trusted LAN: anyone with access can operate its host controls. Remote play and separate private administration remain future work.
 
 ### Troubleshooting a game
