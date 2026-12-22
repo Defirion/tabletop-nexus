@@ -1,0 +1,75 @@
+# Standalone connection test. Do not merge this file with the LAN compose.yaml.
+name: tabletop-nexus-ingress-check
+services:
+  ingress-check:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${NEXUS_INGRESS_IMAGE:-tabletop-nexus:ingress-check}
+    command: ["node", "src/ingress-check.js"]
+    user: "1000:2100"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 10s
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 32
+    environment:
+      NEXUS_PUBLIC_ORIGIN: ${NEXUS_PUBLIC_ORIGIN:?Set the public HTTPS origin in ingress.env}
+    volumes:
+      - type: bind
+        source: ${NEXUS_INGRESS_HOME:-/srv/homestack/nexus-ingress-check}/ingress
+        target: /run/nexus-player
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "src/ingress-check.js", "--probe"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+  cloudflared:
+    profiles: [tunnel]
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.10.0}
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/tunnel-token"]
+    user: "65532:2100"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    depends_on:
+      ingress-check:
+        condition: service_healthy
+    networks: [cloudflare-egress]
+    secrets:
+      - source: tunnel-token
+        target: tunnel-token
+    volumes:
+      - type: bind
+        source: ${NEXUS_INGRESS_HOME:-/srv/homestack/nexus-ingress-check}/ingress
+        target: /run/nexus-player
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+networks:
+  cloudflare-egress: {}
+secrets:
+  tunnel-token:
+    file: ${NEXUS_INGRESS_HOME:-/srv/homestack/nexus-ingress-check}/credentials/tunnel-token

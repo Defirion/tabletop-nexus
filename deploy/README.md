@@ -1,5 +1,10 @@
 # Docker deployment (homelab LAN profile)
 
+To prepare a future Cloudflare installation alongside this service, follow
+[CLOUDFLARE.md](CLOUDFLARE.md). Its separate Unix-socket connection test runs no
+games, publishes no TCP ports and starts no connector by default. It leaves this
+working LAN profile separate; playable remote deployment remains gated.
+
 For the always-on Debian VM on Proxmox, follow [PROXMOX.md](PROXMOX.md). It covers
 the VM, Docker installation, both real games, LAN links, reboot behavior,
 updates/rollback and backups. Copyable VM settings are in

@@ -294,7 +294,7 @@ That allows a provider/free-tier offering to change without changing Nexus archi
 
 ```text
 Profile: Homelab Docker (LAN)
-Status: real-game Linux/Docker checks and user LAN play-throughs, 10 October 2026; target VM preparation, 11 October; not yet deployed or measured there
+Status: user-reported migration to public-services VM complete, 18 October 2026; remote isolation/support-gate acceptance and target resource measurements remain unverified
 Host: Debian Docker VM on Proxmox, homestack conventions, host port 8400
 Notes: deploy/PROXMOX.md (setup/operations), deploy/README.md (general Docker profile)
 ```

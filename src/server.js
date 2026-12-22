@@ -87,12 +87,12 @@ function publicGame(game, supervisor) {
   };
 }
 
-function isPortalAction(request) {
+function isPortalAction(request, origin = `http://${request.headers.host}`) {
   // No CORS grant: cross-origin browsers cannot supply this custom header.
-  // An Origin, when present, must also match this plain-HTTP LAN server.
+  // An Origin, when present, must match the configured origin (or LAN origin).
   return request.headers["x-nexus-action"] === "1"
     && (request.headers.origin === undefined
-      || request.headers.origin === `http://${request.headers.host}`)
+      || request.headers.origin === origin)
     && (request.headers["sec-fetch-site"] === undefined
       || request.headers["sec-fetch-site"] === "same-origin");
 }
@@ -100,16 +100,47 @@ function isPortalAction(request) {
 export function createNexusServer(configPath, {
   supervisor = new RuntimeSupervisor(),
   loadGameLibrary = loadLibrary,
+  surface = "lan",
+  origin,
 } = {}) {
+  if (!["lan", "admin", "player"].includes(surface)) throw new Error("Invalid Nexus surface");
+  // Split surfaces are an opt-in construction seam, not a supported remote profile.
+  // Origins are host-owned configuration; never infer them from forwarding headers.
+  let expectedHost;
+  if (surface !== "lan") {
+    let parsed;
+    try { parsed = new URL(origin); } catch { /* rejected below */ }
+    if (!parsed || !["http:", "https:"].includes(parsed.protocol)
+      || parsed.origin !== origin || parsed.username || parsed.password) {
+      throw new Error("Split Nexus surfaces require an explicit HTTP(S) origin without a path");
+    }
+    expectedHost = parsed.host;
+  }
+  const acceptsRequest = (request) => surface === "lan" || (
+    request.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === "host").length === 1
+    && request.headers.host?.toLowerCase() === expectedHost
+    && (request.url ?? "").startsWith("/") && !request.url.startsWith("//")
+  );
   const proxy = createGameProxy({ configPath, loadLibrary: loadGameLibrary, supervisor });
   let busy = false;
   const server = createServer(async (request, response) => {
     try {
       const method = request.method ?? "GET";
+      if (!acceptsRequest(request)) {
+        sendJson(response, 403, { error: "REQUEST_FORBIDDEN" }, method);
+        return;
+      }
       const gameRoute = parsePublicGameRoute(request.url);
       if (gameRoute.kind !== "not-game") {
-        await proxy.handleHttp(request, response, gameRoute);
+        if (surface === "admin") sendJson(response, 404, { error: "NOT_FOUND" }, method);
+        else await proxy.handleHttp(request, response, gameRoute);
         return;
+      }
+      if (surface !== "lan") {
+        response.setHeader("content-security-policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+        response.setHeader("x-frame-options", "DENY");
+        response.setHeader("x-content-type-options", "nosniff");
+        response.setHeader("referrer-policy", "no-referrer");
       }
       const url = new URL(request.url ?? "/", "http://localhost");
 
@@ -120,6 +151,28 @@ export function createNexusServer(configPath, {
 
       if ((method === "GET" || method === "HEAD") && url.pathname === "/api/games") {
         const { games, publicOrigin } = await loadLibraryConfiguration(configPath);
+        if (surface === "player") {
+          const playerGames = games.map((game) => {
+            const metadata = toPublicGame(game);
+            const runtime = supervisor.acquireActiveRuntime(game);
+            const ready = runtime !== null;
+            runtime?.release();
+            const basePath = `/games/${metadata.id}/`;
+            return {
+              ...metadata,
+              status: ready ? "running" : "unavailable",
+              ...(ready ? { playUrl: basePath,
+                ...(metadata.capabilities.dedicatedDisplay === true ? { boardUrl: `${basePath}board/` } : {}),
+              } : { message: "Waiting for the host to open this game." }),
+            };
+          });
+          const running = playerGames.find((game) => game.playUrl);
+          sendJson(response, 200, {
+            surface: "player", games: playerGames, publicOrigin: origin, busy: false,
+            runtime: running ? { gameId: running.id, status: "running" } : null,
+          }, method);
+          return;
+        }
         sendJson(response, 200, {
           games: games.map((game) => publicGame(game, supervisor)),
           ...(publicOrigin === undefined ? {} : { publicOrigin }),
@@ -138,8 +191,8 @@ export function createNexusServer(configPath, {
       // Match the raw target: encoded IDs, dot segments and path aliases must
       // never normalize into a lifecycle action.
       const action = /^\/api\/games\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(start|stop)$/.exec(request.url ?? "");
-      if (method === "POST" && action !== null) {
-        if (!isPortalAction(request)) {
+      if (surface !== "player" && method === "POST" && action !== null) {
+        if (!isPortalAction(request, surface === "admin" ? origin : undefined)) {
           sendJson(response, 403, { error: "ACTION_FORBIDDEN" });
           return;
         }
@@ -185,7 +238,13 @@ export function createNexusServer(configPath, {
       if (method === "GET" || method === "HEAD") {
         const asset = STATIC_FILES.get(url.pathname);
         if (asset !== undefined) {
-          const content = await readFile(resolve(publicRoot, asset.file));
+          let content = await readFile(resolve(publicRoot, asset.file));
+          if (surface === "player" && asset.file === "index.html") {
+            content = Buffer.from(content.toString().replace(
+              "House rule: one game runs at a time. Stopping or switching ends its current session for everyone.",
+              "The host opens one game at a time. Choose Open game when it is ready.",
+            ));
+          }
           response.writeHead(200, {
             "content-type": asset.type,
             "content-length": content.length,
@@ -204,6 +263,11 @@ export function createNexusServer(configPath, {
   });
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => undefined);
+    if (!acceptsRequest(request) || surface === "admin"
+      || (surface === "player" && request.headers.origin !== origin)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
     const route = parsePublicGameRoute(request.url);
     proxy.handleUpgrade(request, socket, head, route).catch((error) => {
       console.error(error);

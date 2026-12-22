@@ -8,15 +8,66 @@ This is the active project plan. The [previous plan](archive/PLAN-before-adoptio
 
 The baseline observations below are dated snapshots. Recheck source and working changes before implementation; historical commits, PR descriptions, and prior test counts are not fresh acceptance evidence.
 
-Updated 11 October 2026. Repository: `C:/Users/defir/Documents/fun_with_Copilot/tabletop-nexus`, `Defirion/tabletop-nexus`.
+Updated 18 October 2026. Repository: `C:/Users/defir/Documents/fun_with_Copilot/tabletop-nexus`, `Defirion/tabletop-nexus`.
 
 ## Outcome
 
 A host opens one usable portal, starts Captain Flip or Pirate Island, and gives players a single Nexus-origin link. The selected game handles its own sessions and rules. Switching/stop/restart behavior is clear and releases the old runtime safely. Both games remain fully playable without a TV; Captain Flip's optional shared board is discoverable from the portal.
 
-Finish the LAN product before beginning the separate friends-only remote-play support milestone.
+The user reports the VM migration complete and has authorized beginning the separate friends-only remote-play milestone.
 
-## Current next step — always-on Debian VM on Proxmox
+## Current next step — friends-only remote play
+
+**Direction agreed 18 October 2026:** the user reports everything migrated to the
+public-services VM. Proceed with N4 using the confirmed access model: players use
+a shared public HTTPS link without a VPN or account; administration stays private
+through Tailscale. This report supersedes the earlier deployment deferral. It is
+not fresh evidence of VM isolation, network controls, resource measurements or
+remote support-gate acceptance.
+
+The first implementation slice adds opt-in `admin` and `player` surfaces to
+`createNexusServer`, sharing one supervisor. Player routes cannot execute lifecycle
+actions, expose only ready game links and safe availability metadata, and show no
+host controls. The admin surface does not proxy game HTTP or WebSocket content.
+Both split surfaces require an explicit canonical origin and validate Host;
+admin actions use the configured origin for CSRF checks, player WebSocket
+upgrades require that player's origin, and Nexus-owned responses deny framing.
+Focused integration tests exercise real fixture startup, player proxying and
+private stop with the same supervisor, plus hostile requests and UI/offline behavior.
+
+Verification for this slice: `npm run verify` passed on Windows (185 passed,
+26 platform/opt-in skips, no failures); `git diff --check` passed. This run does
+not establish Linux isolation or remote-profile acceptance.
+
+This is a server-construction seam only. `npm start` and Compose retain the LAN
+profile; no tunnel, second listener or VM change is enabled by this slice. Next:
+establish the isolated game launcher/private network and protected player socket,
+then wire the split listeners into that profile. Inventory the public-services
+VM's other services, networks, mounted credentials and control sockets before
+choosing the runtime sandbox. Complete proxy limits/attribution, admin audit,
+network/credential controls, ingress kill switches and the remaining
+[`REMOTE-PLAY.md`](REMOTE-PLAY.md) gate before advertising remote support.
+
+The Cloudflare preparation slice adds a separate, game-free connection check in
+[`deploy/CLOUDFLARE.md`](../deploy/CLOUDFLARE.md). It can be installed through the
+Proxmox VM console without SSH. Its server binds a protected Unix socket only;
+the dedicated Compose profile has no game/config mounts or published TCP ports.
+Cloudflared is opt-in and gets a private per-tunnel token file. The guide covers
+creating a remotely managed tunnel, exact Host/socket routing, rotation and
+local/external disable. No Cloudflare account/tunnel or VM installation was
+changed by this repository work. Testing HTTPS against this fixed page is
+separate from publishing playable games; the runtime-isolation work above remains.
+
+Verification after preparation: `npm run verify` passed on Windows (187 passed,
+30 skips) and in an unprivileged read-only Linux Node 22 container (213 passed,
+four opt-in Docker skips). The two new Docker tests passed separately, including
+real socket access as the connector UID/group, denial for an unrelated UID, and
+container stop/restart. Linux verification uses the full Node image for Git and
+executable temporary storage for existing updater test doubles. The pinned
+cloudflared image's `--token-file` help was checked with networking disabled;
+no authenticated/live tunnel was tested.
+
+### Previous VM preparation (11 October)
 
 **Direction agreed 11 October 2026:** accept the user's successful full game
 play-throughs as the practical gameplay baseline and move the working setup to
@@ -31,10 +82,11 @@ binding and versioned local Nexus image tag, retains automatic restart and
 read-only mounts, and allows 30 seconds for container shutdown. Games remain
 independently prepared host clones. Next: select the VM address and release
 commits, install/start the stack there, and confirm it returns after a VM reboot.
-**Deployment deferred by the user, 11 October:** wait for additional Proxmox RAM,
+**Historical deployment deferral, 11 October:** wait for additional Proxmox RAM,
 expected in the next few days. HTTPS preparation can proceed in a separate chat
 before that move; this does not authorize public exposure or claim N4 support.
-The Proxmox guest has not been deployed or measured by this preparation work.
+The preparation work did not deploy or measure the Proxmox guest; the user's
+18 October migration report above supersedes its pending-deployment status.
 Optional names/artwork and public-project polish can follow. N4 remote play
 remains a separate milestone after this LAN deployment.
 

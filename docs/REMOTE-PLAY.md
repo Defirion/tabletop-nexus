@@ -1,10 +1,22 @@
 # Remote Play & Security Architecture
 
-**Status:** Proposed architecture and support gate  
+**Status:** Implementation started; remote support gate not yet passed
 **Scope:** Friends-only remote play over the public internet  
 **Primary threat model:** Opportunistic bots, scanners, malformed clients, scripted abuse, and ordinary dependency vulnerabilities  
 
-This document records intended remote-play architecture. It does not claim that remote play is implemented. `AGENTS.md`, `docs/PLAN.md`, `docs/ARCHITECTURE.md`, `GAME-CONTRACT.md`, and merged PR state remain authoritative for current behavior.
+This document records intended remote-play architecture. It does not claim supported remote play. `AGENTS.md`, `docs/PLAN.md`, `docs/ARCHITECTURE.md`, `GAME-CONTRACT.md`, and merged PR state remain authoritative for current behavior.
+
+On 18 October 2026 the user reported the public-services VM migration complete
+and confirmed public no-login player links with private Tailscale administration.
+The initial code slice implements opt-in player/admin HTTP surfaces, origin/Host
+checks and player UI without lifecycle actions. It does not enable listeners in
+the deployed entry point, configure a tunnel, or establish game-process isolation.
+The support-gate checkboxes below remain deployment-level obligations.
+
+[`deploy/CLOUDFLARE.md`](../deploy/CLOUDFLARE.md) now provides a separate, static
+Unix-socket connection check and an opt-in cloudflared profile for account/VM
+preparation. It has no games or administration and does not publish the working
+LAN service. A successful tunnel-to-check-page test is not gameplay acceptance.
 
 ## 1. Product goal
 
@@ -135,7 +147,12 @@ Loki/Grafana must remain optional observability infrastructure, not a gameplay d
 
 ### 2.9 Credential handling
 
-**Open decision:** remotely managed vs locally managed Cloudflare Tunnel credentials and the exact storage/rotation mechanism.
+**Preparation-profile decision (18 October 2026):** use a remotely managed
+Cloudflare Tunnel with its per-tunnel token in a host-private file mounted only
+into cloudflared. The connection-check profile uses `--token-file`; it keeps
+account-wide API credentials and `cert.pem` off the VM. Rotation, revocation and
+external route disable are documented in `deploy/CLOUDFLARE.md`. Live account
+setup and production remote-profile verification remain outstanding.
 
 Already decided regardless of that choice:
 
@@ -530,7 +547,10 @@ Before production Cloudflare work, decide and document:
 5. exact external disable/kill procedure;
 6. whether any Cloudflare management credential is ever present on the VM.
 
-This remains intentionally **undecided** until that discussion occurs.
+The connection-check profile resolves these choices as described in section 2.9
+and `deploy/CLOUDFLARE.md`; verify them on the deployed VM/account before promoting
+the tunnel to real player ingress. This does not close the runtime-isolation or
+other remote support gates.
 
 Separately, before advertising any cloud VM profile as supported, document its attached provider/workload identity (including `none`), metadata/credential/control-data surfaces, the isolation or no-credential mechanism used for the game context, and the runtime-context checks that prove the profile satisfies the deployment invariant in `docs/DEPLOYMENT-MODEL.md`.
 

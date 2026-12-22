@@ -6,3 +6,5 @@ nexus.config.json
 .DS_Store
 Thumbs.db
 .codegraph/
+ingress.env
+tunnel-token

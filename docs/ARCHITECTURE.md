@@ -57,6 +57,68 @@ These are trusted LAN host controls: anyone who can use the portal can operate t
 
 `GET /api/games` adds two optional restart-recovery fields only when they apply: `runtime.recovered: true` marks a runtime left behind by a previous Nexus process (a leftover being cleaned up, or one that could not be confirmed stopped), and a top-level `recovery: { status: "blocked", message }` means a stored ownership record could not be interpreted at all. The `RECOVERY_BLOCKED` action error (409) refuses starts in that state. Process ids, paths, tokens and ownership evidence never appear in the API; the Nexus host console carries the specifics.
 
+### Split player/admin construction seam (N4 in progress)
+
+`createNexusServer(configPath, { supervisor, surface, origin })` accepts `lan`
+(the default), `admin` and `player`. Constructing split servers with the same
+supervisor shares lifecycle state; no separate supervisor should be created for
+the player surface. `npm start`, `startNexusServer` and Compose still start only
+the existing LAN surface. The split modes are not a supported remote deployment.
+
+Both split modes require a canonical HTTP(S) `origin` without a trailing slash,
+path or credentials. Exactly one matching Host is required for HTTP and upgrade
+requests; absolute-form and network-path targets are rejected. Forwarding headers
+cannot select the expected Host/origin. A TLS terminator must preserve the
+configured Host. Nexus-owned pages/API responses add CSP, frame denial, nosniff
+and no-referrer headers; those headers do not impose a game-wide CSP.
+
+The `player` surface retains the static portal, health, read-only `/api/games`
+and registered-game HTTP/WS proxy. Lifecycle routes return 404 regardless of
+headers or caller. Its API adds `surface: "player"`, uses the configured player
+origin for links, and reports each game as `running` with ready links or
+`unavailable` with a host-waiting message. It omits runtime revisions, recovery
+and host failure details; its runtime summary contains only the ready game's ID
+and status. The portal suppresses lifecycle controls and action requests,
+including during connection loss. Player WS upgrades require an exact match to
+the configured player Origin; missing/foreign origins fail closed.
+
+The `admin` surface retains LAN host operations and state, with configured-origin
+CSRF checks. It rejects all game proxy routes and upgrades so game content cannot
+execute under the admin browser origin. Its library `publicOrigin` must point at
+the separate player origin for Open/QR links. Private-network restrictions and
+admin audit events remain future profile work; Host/CSRF checks do not authenticate
+a raw local process.
+
+The protected Linux player Unix socket, socket ownership, distinct game security
+context, denial of admin/provider credentials from that context, and resource/
+network controls remain required before this seam is wired into remote service
+startup. Existing same-identity LAN game launches do not satisfy that boundary.
+
+### Standalone tunnel connection check
+
+`src/ingress-check.js` is a separate entry point for preparing cloudflared before
+remote gameplay is supported. It imports only Node built-ins and serves fixed
+GET/HEAD `/` and `/healthz` responses, with exact Host validation, bounded HTTP
+connections/timeouts/headers and Nexus-owned security headers. Every game/admin
+route and upgrade is rejected. It loads no registry, supervisor, launcher,
+configuration or game code; it cannot turn a tunnel check into a game launch.
+
+On Linux it binds only an absolute Unix socket path in a verified real directory
+owned by its UID/GID with no group-write or other-user access. The socket is
+`0660`. Startup replaces an existing path only when it is a socket owned by its
+UID that refuses connections (left by an unclean exit). It refuses live listeners,
+files, symlinks, other owners' sockets and inconclusive connection attempts.
+Orderly shutdown closes connections and removes its own socket.
+
+`deploy/compose.ingress-check.yaml` is a separate Compose project. The check runs
+as `1000:2100` with networking disabled and a single socket-directory mount. The
+opt-in `tunnel` profile runs cloudflared as `65532:2100`, mounting that directory
+read-only and receiving a private token file only in the connector. No host ports,
+Docker socket, game trees or Nexus configuration are mounted/published. See
+[`deploy/CLOUDFLARE.md`](../deploy/CLOUDFLARE.md) for VM-console setup, account steps,
+rotation, disable paths and stale-socket recovery. This static check does not
+establish the runtime-context or network-isolation support gate.
+
 ## Runtime components
 
 ### Process supervisor (R1)

@@ -74,6 +74,24 @@ const game = (id = "game-a", extra = {}) => ({
 });
 const library = (games, runtime = null, busy = false) => ({ games, runtime, busy });
 
+test("player portal waits for the host, opens ready games and never offers lifecycle actions, including offline", async () => {
+  const state = { ...library([game("game-a", { status: "unavailable" })]), surface: "player" };
+  const p = await portal(state);
+  assert.match(p.text("table"), /Waiting for the host/);
+  assert.equal(p.controls().some((node) => /:(start|stop)$/.test(node.dataset.focusKey)), false);
+  p.setState({ ...state, ...library([game("game-a", { status: "running", playUrl: "/games/game-a/" })],
+    { gameId: "game-a", status: "running" }) });
+  await p.refresh();
+  assert.equal(p.controls().find((node) => node.tagName === "a").href, "http://nexus.test:3000/games/game-a/");
+  await p.act("game-a", "stop");
+  await p.act("game-b", "start");
+  assert.equal(p.calls.some((call) => call.options.method === "POST"), false);
+  p.setOffline(true);
+  await p.refresh();
+  assert.equal(p.controls().some((node) => /:(start|stop)$/.test(node.dataset.focusKey)), false);
+  assert.equal(p.controls().some((node) => node.tagName === "a"), false);
+});
+
 test("portal preserves focus on polling, shows same-origin ready links and pauses controls offline", async () => {
   const p = await portal(library([game()]));
   const start = p.controls().find((node) => node.dataset.focusKey === "game-a:start");

@@ -126,6 +126,7 @@ function cover(game, title) {
 }
 
 function controls(game, locked) {
+  if (library.surface === "player") return [];
   const isActive = library.runtime?.gameId === game.id;
   const cleanupRequired = library.runtime?.status === "failed" || Boolean(library.recovery);
   const buttons = [];
@@ -273,7 +274,9 @@ function dropZone() {
   const arrow = piece("span", "arrow");
   arrow.innerHTML = '<svg viewBox="0 0 120 80"><path d="M10 12C48 4 96 22 104 62"/><path d="M90 50 104 64 112 48"/></svg>';
   inner.append(textElement("b", "", "Nothing on the table"),
-    textElement("p", "", "Press Start game on a box in the library below and it lands here, ready to play."), arrow);
+    textElement("p", "", library.surface === "player"
+      ? "Waiting for the host to open a game. It will appear here when it is ready."
+      : "Press Start game on a box in the library below and it lands here, ready to play."), arrow);
   zone.append(inner);
   return zone;
 }
@@ -375,14 +378,17 @@ function render() {
   if (library.games.length === 0) {
     gamesRoot.append(textElement("li", "empty-state", unavailable
       ? "The game library could not be loaded. Check the Nexus host and refresh to retry."
-      : "No games are configured yet. Add game paths on the Nexus host, then refresh."));
+      : library.surface === "player" ? "No games are available yet. Check back with the host."
+        : "No games are configured yet. Add game paths on the Nexus host, then refresh."));
   }
   statusRoot.textContent = unavailable ? "Connection lost · Controls paused"
     : `${library.games.length} ${library.games.length === 1 ? "box" : "boxes"} in the library${locked ? " · Updating…" : ""}`;
   runtimeRoot.replaceChildren();
   if (unavailable) {
-    const note = banner("The line to the Nexus host dropped, so controls are paused.", true);
-    if (library.runtime) note.append(actionButton("Retry stop active game", library.runtime.gameId, "stop", pending !== null));
+    const note = banner(library.surface === "player"
+      ? "The connection dropped. Refresh to check when the game is available again."
+      : "The line to the Nexus host dropped, so controls are paused.", true);
+    if (library.runtime && library.surface !== "player") note.append(actionButton("Retry stop active game", library.runtime.gameId, "stop", pending !== null));
     runtimeRoot.append(note);
   }
   if (library.recovery) {
@@ -396,7 +402,7 @@ function render() {
     runtimeRoot.append(banner(
       "Cleanup is unresolved. Retry Stop game; check the Nexus host console if it keeps failing. Starting another game is paused.", true));
   }
-  if (library.runtime && !library.games.some((game) => game.id === library.runtime.gameId)) {
+  if (library.surface !== "player" && library.runtime && !library.games.some((game) => game.id === library.runtime.gameId)) {
     const note = banner("A game removed from this library still has an active runtime.", false);
     note.append(actionButton("Stop active game", library.runtime.gameId, "stop", locked));
     runtimeRoot.append(note);
@@ -459,6 +465,7 @@ function confirmEndSession(gameId, operation) {
 }
 
 async function runAction(gameId, operation) {
+  if (library.surface === "player") return;
   if (pending !== null || dialog.open) return;
   // Keep the runtime whose session the host agreed to end, even if another tab
   // changes it during confirmation. The server then rejects the stale action.
