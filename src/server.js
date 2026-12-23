@@ -5,7 +5,7 @@ import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openAuditLog } from "./audit-log.js";
-import { PROXY_HOP_HEADER, createGameProxy, parsePublicGameRoute } from "./game-proxy.js";
+import { PROXY_HOP_HEADER, createGameProxy, endSocket, parsePublicGameRoute } from "./game-proxy.js";
 import { CLOSED_PAGE, createPlayerAccess } from "./player-access.js";
 import { PLAYER_MAX_CONNECTIONS, PLAYER_SERVER_OPTIONS, createPlayerLimits } from "./player-limits.js";
 import { loadLibrary, loadLibraryConfiguration, toPublicGame } from "./registry.js";
@@ -61,6 +61,31 @@ function sendClosed(request, response) {
 }
 
 const closeUpgradedByServer = new WeakMap();
+
+/**
+ * Requests sent back to back on one connection are answered in turn, and Node never
+ * emits "close" for an answer still waiting its turn when that connection drops. Its
+ * slot, stream and game request would then be held until Nexus restarts.
+ */
+function trackUnfinishedResponses(server) {
+  const unfinished = new WeakMap();
+  server.on("connection", (socket) => {
+    const responses = new Set();
+    unfinished.set(socket, responses);
+    // Runs after Node has closed the answer that did have the connection.
+    socket.once("close", () => setImmediate(() => {
+      for (const response of responses) {
+        response.destroy();
+        response.emit("close");
+      }
+    }));
+  });
+  return (request, response) => {
+    const responses = unfinished.get(request.socket);
+    responses?.add(response);
+    response.once("close", () => responses?.delete(response));
+  };
+}
 
 function publicRuntime(supervisor) {
   const runtime = supervisor.getActiveRuntime();
@@ -201,6 +226,7 @@ export function createNexusServer(configPath, {
   // On the player surface this gates every request; on the admin surface it is operated.
   const closed = () => surface === "player" && playerAccess !== null && !playerAccess.isOpen;
   const server = createServer(surface === "player" ? PLAYER_SERVER_OPTIONS : {}, async (request, response) => {
+    trackResponse(request, response);
     try {
       const method = request.method ?? "GET";
       let visit;
@@ -236,6 +262,11 @@ export function createNexusServer(configPath, {
         response.setHeader("x-frame-options", "DENY");
         response.setHeader("x-content-type-options", "nosniff");
         response.setHeader("referrer-policy", "no-referrer");
+      }
+      if (!URL.canParse(request.url ?? "/", "http://localhost")) {
+        visit?.invalid("player.invalid-route");
+        sendJson(response, 404, { error: "NOT_FOUND" }, method);
+        return;
       }
       const url = new URL(request.url ?? "/", "http://localhost");
 
@@ -411,6 +442,7 @@ export function createNexusServer(configPath, {
       sendJson(response, 500, { error: "INTERNAL_ERROR" }, request.method);
     }
   });
+  const trackResponse = trackUnfinishedResponses(server);
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => undefined);
     let visit;
@@ -420,7 +452,7 @@ export function createNexusServer(configPath, {
       visit?.release();
       const releaseStream = visit?.openStream() ?? null;
       if (releaseStream === null) {
-        socket.end("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        endSocket(socket, "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
         return;
       }
       socket.once("close", releaseStream);
@@ -429,18 +461,19 @@ export function createNexusServer(configPath, {
     if (!acceptsRequest(request) || surface === "admin"
       || (surface === "player" && (request.headers.origin !== origin || !isWebSocketUpgrade(request)))) {
       visit?.invalid("player.forbidden-upgrade");
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      endSocket(socket, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
     if (closed()) {
-      socket.end("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 30\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      endSocket(socket, "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 30\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
     const route = parsePublicGameRoute(request.url);
     proxy.handleUpgrade(request, socket, head, route, visit).catch((error) => {
       console.error(error);
       if (!socket.destroyed) {
-        socket.end(
+        endSocket(
+          socket,
           "HTTP/1.1 500 Internal Server Error\r\n"
           + "Connection: close\r\n"
           + "Content-Length: 0\r\n\r\n",
@@ -458,7 +491,7 @@ export function createNexusServer(configPath, {
       report("player.malformed-request", "unknown");
       const status = error.code === "HPE_HEADER_OVERFLOW" ? "431 Request Header Fields Too Large"
         : error.code === "ERR_HTTP_REQUEST_TIMEOUT" ? "408 Request Timeout" : "400 Bad Request";
-      socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      endSocket(socket, `HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     });
   }
   closeUpgradedByServer.set(server, proxy.closeUpgraded);

@@ -204,12 +204,25 @@ function sendJson(response, status, body, method = "GET") {
   response.end(method === "HEAD" ? undefined : content);
 }
 
+/**
+ * Ends an upgrade connection with a final answer. HTTP timeouts no longer apply to
+ * it, so a client that never hangs up is disconnected after a moment to read it.
+ */
+export function endSocket(socket, answer) {
+  socket.end(answer);
+  socket.resume();
+  const timer = setTimeout(() => socket.destroy(), 2_000);
+  timer.unref();
+  socket.once("close", () => clearTimeout(timer));
+}
+
 function sendSocketResponse(socket, status, reason, body = "") {
   if (socket.destroyed) {
     return;
   }
   const content = Buffer.from(body);
-  socket.end(
+  endSocket(
+    socket,
     `HTTP/1.1 ${status} ${reason}\r\n`
       + "Connection: close\r\n"
       + "Content-Type: application/json; charset=utf-8\r\n"

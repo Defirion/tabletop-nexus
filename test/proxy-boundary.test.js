@@ -108,3 +108,60 @@ test("an impossible answer from a game is an error page, never a crash or a hang
     assert.match(received, /^HTTP\/1\.1 502 [^]*"GAME_UNAVAILABLE"/, answer);
   }
 });
+
+const until = async (check, message) => {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (await check()) return;
+    await delay(20);
+  }
+  assert.fail(message);
+};
+
+test("requests queued on one connection give back their slots and streams when it closes", async (t) => {
+  let open = 0;
+  const game = createServer((request, response) => {
+    open += 1;
+    response.once("close", () => { open -= 1; });
+    if (request.url === "/events") {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("data: hello\n\n");
+    }
+  });
+  const { raw, head } = await nexus(t, game, { playerLimits: { activeRequestsPerSource: 8, streamsPerSource: 3 } });
+  // Only the first answer has the connection; the others wait behind it.
+  for (const paths of [["/wait", "/wait", "/wait", "/wait"], ["/wait", "/events", "/events", "/events"], ["/events", "/events", "/events"]]) {
+    await raw(paths.map((path) => head("GET", `/games/runtime-fixture${path}`)).join(""), { ms: 300 });
+    await until(() => open === 0, "the game still holds a request nobody is waiting for");
+  }
+  const stream = await raw(head("GET", "/games/runtime-fixture/events"), { until: /hello/, ms: 1_000 });
+  assert.match(stream, /^HTTP\/1\.1 200 /, "the visitor's allowance must be free again");
+});
+
+test("a refused upgrade is closed even if the visitor never hangs up", async (t) => {
+  const refusals = [
+    ["player", {}, 503], ["player", { playerLimits: { streamsPerSource: 0 } }, 429], ["lan", {}, 503], ["admin", {}, 403],
+  ];
+  await Promise.all(refusals.map(async ([surface, options, status]) => {
+    const { port, server, head } = await nexus(t, null, { surface, ...options });
+    const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    socket.on("error", () => undefined);
+    let answer = "";
+    socket.on("data", (chunk) => { answer += chunk; });
+    socket.write(head("GET", "/games/runtime-fixture/socket", undefined,
+      `Origin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n`)
+      .replace(/CF-[^\r]+\r\n/, surface === "admin" ? "" : "$&"));
+    await delay(3_500);
+    const held = await new Promise((done) => server.getConnections((_error, count) => done(count)));
+    assert.match(answer, new RegExp(`^HTTP/1\\.1 ${status} `), surface);
+    assert.equal(held, 0, `${surface} ${status} is still held open`);
+    socket.destroy();
+  }));
+});
+
+test("an unreadable address is an ordinary wrong address, not an internal error", async (t) => {
+  const { raw, head, events } = await nexus(t, null);
+  const errors = [];
+  t.mock.method(console, "error", (...args) => errors.push(args));
+  assert.match(await raw(head("GET", "/\\["), { until: /\}$/ }), /^HTTP\/1\.1 404 /);
+  assert.deepEqual([errors, events], [[], ["player.invalid-route"]]);
+});
