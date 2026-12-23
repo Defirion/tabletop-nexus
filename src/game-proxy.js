@@ -379,10 +379,16 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         }
         response.once("close", releaseStream);
       }
-      response.writeHead(
-        backendResponse.statusCode ?? 502,
-        proxyResponseHeaders(backendResponse.headers),
-      );
+      try {
+        response.writeHead(
+          backendResponse.statusCode ?? 502,
+          proxyResponseHeaders(backendResponse.headers),
+        );
+      } catch {
+        // For example a status below 100. Thrown here, it would end Nexus itself.
+        refuse(502, "GAME_UNAVAILABLE");
+        return;
+      }
       backendResponse.pipe(response);
       const destroyDownstream = () => {
         if (!response.destroyed) {
@@ -397,7 +403,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         }
       });
     });
-    backendRequest.once("error", () => {
+    const failBackend = () => {
       releaseTarget();
       if (downstreamClosed || refused || response.destroyed) {
         return;
@@ -407,7 +413,10 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       } else {
         response.destroy();
       }
-    });
+    };
+    backendRequest.once("error", failBackend);
+    // An unrequested protocol switch closes the request without an error or response.
+    backendRequest.once("close", () => { if (backendResponse === undefined) failBackend(); });
     if (downstreamClosed || response.destroyed) {
       releaseTarget();
       backendRequest.destroy();

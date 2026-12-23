@@ -93,3 +93,18 @@ test("a body length declared on a WebSocket upgrade cannot swallow the next play
   assert.match(await raw(head("GET", "/games/runtime-fixture/hand", "203.0.113.2"), { until: answered, ms: 1_500 }), /\/hand end/);
   assert.deepEqual(lengths, [undefined, undefined]);
 });
+
+test("an impossible answer from a game is an error page, never a crash or a hang", async (t) => {
+  let answer;
+  const game = createTcpServer((socket) => socket.on("error", () => undefined).once("data", () => socket.write(answer)));
+  const { raw, head } = await nexus(t, game);
+  for (answer of [
+    "HTTP/1.1 099 Impossible\r\nContent-Length: 0\r\n\r\n",
+    "HTTP/1.1 000 Impossible\r\nContent-Length: 0\r\n\r\n",
+    "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n",
+    "HTTP/1.1 200 OK\r\nBroken\r\n\r\n", "not http\r\n\r\n",
+  ]) {
+    const received = await raw(head("GET", "/games/runtime-fixture/"), { until: /GAME_UNAVAILABLE/, ms: 1_500 });
+    assert.match(received, /^HTTP\/1\.1 502 [^]*"GAME_UNAVAILABLE"/, answer);
+  }
+});
