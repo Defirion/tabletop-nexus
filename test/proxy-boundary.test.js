@@ -170,6 +170,29 @@ test("a refused upgrade is closed even if the visitor never hangs up", async (t)
   }));
 });
 
+test("an upgrade refused by the game itself is closed even if the visitor keeps sending", async (t) => {
+  const refuse = (request, response) => {
+    response.statusCode = 404;
+    response.end(request.url === "/large" ? Buffer.alloc(20_000_000, 97) : "no sockets here");
+  };
+  await Promise.all([["player", "/socket"], ["lan", "/socket"], ["player", "/large"]].map(async ([surface, path]) => {
+    const { port, server, head } = await nexus(t, createServer(refuse), { surface, playerLimits: { stalledDownloadMs: 300 } });
+    const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    socket.on("error", () => undefined);
+    let answer = "";
+    // The visitor offered the large answer never reads it.
+    if (path === "/socket") socket.on("data", (chunk) => { answer += chunk; });
+    socket.write(head("GET", `/games/runtime-fixture${path}`, undefined,
+      `Origin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n`));
+    const talk = setInterval(() => socket.write("x"), 50);
+    t.after(() => { clearInterval(talk); socket.destroy(); });
+    await delay(3_500);
+    const held = await new Promise((done) => server.getConnections((_error, count) => done(count)));
+    if (path === "/socket") assert.match(answer, /^HTTP\/1\.1 404 [^]*no sockets here$/, surface);
+    assert.equal(held, 0, `${surface} ${path} is still held open`);
+  }));
+});
+
 test("an unreadable address is an ordinary wrong address, not an internal error", async (t) => {
   const { raw, head, events } = await nexus(t, null);
   const errors = [];

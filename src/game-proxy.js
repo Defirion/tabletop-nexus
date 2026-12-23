@@ -477,6 +477,23 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       socket.destroy();
     });
     socket.pause();
+    // Sending keeps a connection from ever looking silent, so a visitor who sends
+    // but does not read needs the same limit as an unread download. Otherwise the
+    // game's unsent messages to them pile up in its memory.
+    const limitUnread = (source) => {
+      if (!visit) return;
+      let unread = null;
+      const caughtUp = () => { clearTimeout(unread); unread = null; };
+      source.on("data", () => {
+        if (unread !== null || !socket.writableNeedDrain) return;
+        unread = setTimeout(() => {
+          visit.report("player.unread-connection");
+          cancelUpstream();
+          socket.destroy();
+        }, visit.limits.stalledDownloadMs);
+      });
+      socket.on("drain", caughtUp).once("close", caughtUp);
+    };
     const connection = { socket, cancelUpstream };
     upgraded.add(connection);
     socket.once("close", () => {
@@ -572,22 +589,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       }
       socket.pipe(fromClient);
       backendSocket.pipe(socket);
-      if (visit) {
-        // Sending keeps a connection from ever looking silent, so a visitor who sends
-        // but does not read needs the same limit as an unread download. Otherwise the
-        // game's unsent messages to them pile up in its memory.
-        let unread = null;
-        const caughtUp = () => { clearTimeout(unread); unread = null; };
-        backendSocket.on("data", () => {
-          if (unread !== null || !socket.writableNeedDrain) return;
-          unread = setTimeout(() => {
-            visit.report("player.unread-connection");
-            cancelUpstream();
-            socket.destroy();
-          }, visit.limits.stalledDownloadMs);
-        });
-        socket.on("drain", caughtUp).once("close", caughtUp);
-      }
+      limitUnread(backendSocket);
       socket.resume();
       backendSocket.resume();
     });
@@ -608,7 +610,9 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       }
       socket.write(`${lines.join("\r\n")}\r\n\r\n`);
       backendResponse.pipe(socket);
-      backendResponse.once("end", () => socket.end());
+      limitUnread(backendResponse);
+      // Once the whole answer is sent, a visitor who never hangs up is disconnected.
+      socket.once("finish", () => endSocket(socket));
       const destroySocket = () => {
         if (!socket.destroyed) {
           socket.destroy();
