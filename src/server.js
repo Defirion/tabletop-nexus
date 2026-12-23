@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openAuditLog } from "./audit-log.js";
 import { PROXY_HOP_HEADER, createGameProxy, endSocket, parsePublicGameRoute } from "./game-proxy.js";
-import { CLOSED_PAGE, createPlayerAccess } from "./player-access.js";
+import { CLOSED_PAGE, createPlayerAccess, sendPage, wantsPage } from "./player-access.js";
 import { PLAYER_MAX_CONNECTIONS, PLAYER_SERVER_OPTIONS, createPlayerLimits } from "./player-limits.js";
 import { loadLibrary, loadLibraryConfiguration, toPublicGame } from "./registry.js";
 import { createIsolatedGameLauncher } from "./runtime/isolated-launcher.js";
@@ -46,18 +46,8 @@ function sendJson(response, status, body, method = "GET") {
 // Nothing about the library or the running game is revealed while closed.
 function sendClosed(request, response) {
   response.setHeader("retry-after", "30");
-  if (!(request.headers.accept ?? "").includes("text/html")) {
-    sendJson(response, 503, { error: "PLAYERS_CLOSED" }, request.method);
-    return;
-  }
-  response.writeHead(503, {
-    "content-type": "text/html; charset=utf-8",
-    "content-length": Buffer.byteLength(CLOSED_PAGE),
-    "cache-control": "no-store",
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-    "x-content-type-options": "nosniff",
-  });
-  response.end(request.method === "HEAD" ? undefined : CLOSED_PAGE);
+  if (wantsPage(request)) sendPage(request, response, 503, CLOSED_PAGE);
+  else sendJson(response, 503, { error: "PLAYERS_CLOSED" }, request.method);
 }
 
 const closeUpgradedByServer = new WeakMap();

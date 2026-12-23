@@ -31,6 +31,7 @@ let library = { games: [], runtime: null, busy: false };
 let pending = null;
 let accessPending = false;
 let unavailable = false;
+let siteClosed = false; // on the player site: the host has closed it
 let lastRender = "";
 // Game this tab last started or saw running; keep its failure on the table.
 let lastStarted = null;
@@ -384,7 +385,7 @@ function playerAccessNote() {
 
 function render() {
   clearStaleFeedback();
-  const signature = JSON.stringify({ library, pending, accessPending, unavailable, copied, lastStarted });
+  const signature = JSON.stringify({ library, pending, accessPending, unavailable, siteClosed, copied, lastStarted });
   // Leave focused controls in place on unchanged polling responses.
   if (signature === lastRender) return;
   lastRender = signature;
@@ -400,12 +401,14 @@ function render() {
       : library.surface === "player" ? "No games are available yet. Check back with the host."
         : "No games are configured yet. Add game paths on the Nexus host, then refresh."));
   }
-  statusRoot.textContent = unavailable ? "Connection lost · Controls paused"
+  statusRoot.textContent = siteClosed ? "The table is closed"
+    : unavailable ? (library.surface === "player" ? "Connection lost · Trying again" : "Connection lost · Controls paused")
     : `${library.games.length} ${library.games.length === 1 ? "box" : "boxes"} in the library${locked ? " · Updating…" : ""}`;
   runtimeRoot.replaceChildren(...(library.players ? [playerAccessNote()] : []));
   if (unavailable) {
     const note = banner(library.surface === "player"
-      ? "The connection dropped. Refresh to check when the game is available again."
+      ? (siteClosed ? "The host has closed the table. This page updates by itself when it opens again."
+        : "The connection dropped. This page keeps trying and updates by itself.")
       : "The line to the Nexus host dropped, so controls are paused.", true);
     if (library.runtime && library.surface !== "player") note.append(actionButton("Retry stop active game", library.runtime.gameId, "stop", pending !== null));
     runtimeRoot.append(note);
@@ -442,17 +445,20 @@ function refresh() {
 
 async function loadLibrary() {
   const sequence = ++refreshSequence;
+  let closed = false;
   try {
     const response = await fetch("/api/games", { cache: "no-store", signal: AbortSignal.timeout(5_000) });
-    if (!response.ok) throw new Error("Library unavailable");
     const result = await response.json();
     if (sequence !== refreshSequence) return;
+    closed = result.error === "PLAYERS_CLOSED";
+    if (!response.ok) throw new Error("Library unavailable");
     library = result;
     if (pending === null && library.runtime?.status === "running") lastStarted = library.runtime.gameId;
-    unavailable = false;
+    unavailable = siteClosed = false;
   } catch {
     if (sequence !== refreshSequence) return;
     unavailable = true;
+    siteClosed = closed;
   }
   render();
 }

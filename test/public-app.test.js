@@ -36,6 +36,7 @@ async function portal(initial, { qr = false, origin = "http://nexus.test:3000", 
   document.activeElement = null;
   let state = initial;
   let networkError = false;
+  let libraryOk = true;
   let actionResponse = { ok: true, payload: {} };
   let actionHandler = null;
   const calls = [];
@@ -49,7 +50,7 @@ async function portal(initial, { qr = false, origin = "http://nexus.test:3000", 
         if (actionHandler) await actionHandler();
         return { ok: actionResponse.ok, json: async () => actionResponse.payload };
       }
-      return { ok: true, json: async () => structuredClone(state) };
+      return { ok: libraryOk, json: async () => structuredClone(state) };
     },
   });
   if (qr) runInContext(qrSource, context);
@@ -61,7 +62,7 @@ async function portal(initial, { qr = false, origin = "http://nexus.test:3000", 
     text: (id) => walk(nodes.get(`#${id}`)).map((node) => node.textContent).join(" "),
     refresh: () => runInContext("refresh()", context),
     act: (id, action) => runInContext(`runAction(${JSON.stringify(id)}, ${JSON.stringify(action)})`, context),
-    setState(value) { state = value; },
+    setState(value, ok = true) { state = value; libraryOk = ok; },
     setOffline(value) { networkError = value; },
     setActionResponse(value) { actionResponse = value; },
     setActionHandler(value) { actionHandler = value; },
@@ -90,6 +91,25 @@ test("player portal waits for the host, opens ready games and never offers lifec
   await p.refresh();
   assert.equal(p.controls().some((node) => /:(start|stop)$/.test(node.dataset.focusKey)), false);
   assert.equal(p.controls().some((node) => node.tagName === "a"), false);
+});
+
+test("a player's open page tells a closed table from a lost connection and recovers by itself", async () => {
+  const state = { ...library([game("game-a", { status: "running", playUrl: "/games/game-a/" })], { gameId: "game-a", status: "running" }), surface: "player" };
+  const p = await portal(state);
+  p.setState({ error: "PLAYERS_CLOSED" }, false);
+  await p.refresh();
+  assert.match(p.text("runtime-status"), /host has closed the table/);
+  assert.match(p.text("library-status"), /table is closed/);
+  assert.equal(p.controls().some((node) => node.tagName === "a"), false);
+  p.setOffline(true);
+  await p.refresh();
+  assert.match(p.text("runtime-status"), /connection dropped.*updates by itself/);
+  assert.doesNotMatch(p.text("library-status"), /closed|paused/);
+  p.setOffline(false);
+  p.setState(state);
+  await p.refresh();
+  assert.doesNotMatch(p.text("runtime-status"), /closed|dropped/);
+  assert.equal(p.controls().find((node) => node.tagName === "a").href, "http://nexus.test:3000/games/game-a/");
 });
 
 test("host page operates the player site, and can still close it while a game action runs or offline", async () => {

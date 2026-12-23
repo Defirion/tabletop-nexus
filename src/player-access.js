@@ -29,10 +29,33 @@ export function createPlayerAccess() {
   };
 }
 
-/** Self-contained, so it needs no other request to a site that is closed. */
-export const CLOSED_PAGE = `<!doctype html>
+/** Self-contained, so it needs no other request to a site that may be closed. */
+const page = (title, heading, body) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tabletop Nexus is closed</title>
-<style>body{box-sizing:border-box;margin:0;min-height:100vh;display:grid;place-content:center;padding:1.5rem;text-align:center;background:#2f5d50;color:#f4ebdd;font:1.1rem/1.5 Georgia,serif}</style>
-</head><body><h1>The table is closed</h1><p>The host has not opened it yet. Reload this page when game night starts.</p></body></html>
+<title>${title}</title>
+<style>body{box-sizing:border-box;margin:0;min-height:100vh;display:grid;place-content:center;padding:1.5rem;text-align:center;background:#2f5d50;color:#f4ebdd;font:1.1rem/1.5 Georgia,serif}a{color:inherit}</style>
+</head><body><h1>${heading}</h1><p>${body}</p></body></html>
 `;
+
+export const CLOSED_PAGE = page("Tabletop Nexus is closed", "The table is closed",
+  "The host has not opened it yet. Reload this page when game night starts.");
+
+/** For a player who opens or reloads a game that was stopped, switched or lost. */
+export const NO_GAME_PAGE = page("Game not available", "This game is not on the table",
+  'The host may have stopped it or switched to another game. <a href="/">See what is being played</a>.');
+
+/** True when a person is opening the address, rather than a page or game fetching it. */
+export function wantsPage(request) {
+  return ["GET", "HEAD"].includes(request.method) && (request.headers.accept ?? "").includes("text/html");
+}
+
+export function sendPage(request, response, status, content) {
+  response.writeHead(status, {
+    "content-type": "text/html; charset=utf-8",
+    "content-length": Buffer.byteLength(content),
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(request.method === "HEAD" ? undefined : content);
+}

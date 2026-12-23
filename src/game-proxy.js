@@ -1,5 +1,6 @@
 import { request as httpRequest } from "node:http";
 
+import { NO_GAME_PAGE, sendPage, wantsPage } from "./player-access.js";
 import { WebSocketGuard } from "./player-limits.js";
 
 const GAME_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -216,6 +217,12 @@ export function endSocket(socket, answer) {
   socket.once("close", () => clearTimeout(timer));
 }
 
+// People see a page that leads back to the library; a game's own requests get JSON.
+function sendNoGame(request, response, status, error) {
+  if (wantsPage(request)) sendPage(request, response, status, NO_GAME_PAGE);
+  else sendJson(response, status, { error }, request.method);
+}
+
 function sendSocketResponse(socket, status, reason, body = "") {
   if (socket.destroyed) {
     return;
@@ -336,11 +343,11 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
     }
     if (target.kind === "not-found") {
       visit?.invalid("player.invalid-route");
-      sendJson(response, 404, { error: "NOT_FOUND" }, request.method);
+      sendNoGame(request, response, 404, "NOT_FOUND");
       return;
     }
     if (target.kind === "unavailable") {
-      sendJson(response, 503, { error: "GAME_UNAVAILABLE" }, request.method);
+      sendNoGame(request, response, 503, "GAME_UNAVAILABLE");
       return;
     }
     releaseTarget = target.runtime.release;
@@ -422,7 +429,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         return;
       }
       if (!response.headersSent) {
-        sendJson(response, 502, { error: "GAME_UNAVAILABLE" }, request.method);
+        sendNoGame(request, response, 502, "GAME_UNAVAILABLE");
       } else {
         response.destroy();
       }

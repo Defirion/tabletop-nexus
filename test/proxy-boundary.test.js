@@ -165,3 +165,24 @@ test("an unreadable address is an ordinary wrong address, not an internal error"
   assert.match(await raw(head("GET", "/\\["), { until: /\}$/ }), /^HTTP\/1\.1 404 /);
   assert.deepEqual([errors, events], [[], ["player.invalid-route"]]);
 });
+
+test("a player who reloads a stopped, unknown or broken game sees a page back to the library", async (t) => {
+  const accept = "Accept: text/html,*/*\r\n";
+  const broken = createTcpServer((socket) => socket.on("error", () => undefined).once("data", () => socket.destroy()));
+  for (const surface of ["player", "lan"]) {
+    const stopped = await nexus(t, null, { surface });
+    const failing = await nexus(t, broken.listening ? createTcpServer((socket) => socket.destroy()) : broken, { surface });
+    for (const [{ raw, head }, path, status, error] of [
+      [stopped, "/games/runtime-fixture/", 503, "GAME_UNAVAILABLE"], [stopped, "/games/unknown/", 404, "NOT_FOUND"],
+      [failing, "/games/runtime-fixture/", 502, "GAME_UNAVAILABLE"],
+    ]) {
+      const page = await raw(head("GET", path, undefined, accept), { until: /<\/html>/ });
+      assert.match(page, new RegExp(`^HTTP/1\\.1 ${status} [^]*text/html[^]*not on the table[^]*<a href="/">`), `${surface} ${path}`);
+      assert.match(page, /cache-control: no-store/i);
+      // A game's own requests, and anything but opening a page, still get the stable code.
+      for (const [method, extra] of [["GET", ""], ["POST", accept]]) {
+        assert.match(await raw(head(method, path, undefined, `${extra}Content-Length: 0\r\n`), { until: /\}$/ }), new RegExp(`^HTTP/1\\.1 ${status} [^]*\\{"error":"${error}"\\}$`));
+      }
+    }
+  }
+});
