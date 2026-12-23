@@ -279,7 +279,19 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
   }
 
   async function resolveTarget(route) {
-    const library = await loadLibrary(configPath);
+    // Another game's broken manifest must not refuse players of the running game, so
+    // that game is checked first, by the config and its own manifest alone. Whatever
+    // does not lead to it is judged by the whole library, like any other request.
+    const onlyRoot = supervisor.getRunningRoot?.(route.gameId);
+    if (onlyRoot !== undefined) {
+      const target = findTarget(await loadLibrary(configPath, { onlyRoot }), route);
+      if (target.kind === "target") return target;
+    }
+    return findTarget(await loadLibrary(configPath), route);
+  }
+
+  // The supervisor compares folder, id and command with what it started.
+  function findTarget(library, route) {
     const game = library.find((candidate) => candidate.manifest.id === route.gameId);
     if (game === undefined) {
       return { kind: "not-found" };

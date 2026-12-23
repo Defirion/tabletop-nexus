@@ -110,7 +110,12 @@ async function readJson(path, label) {
   }
 }
 
-export async function loadLibraryConfiguration(configPath) {
+/**
+ * Fails on any invalid configured game. With `onlyRoot`, the manifests of games in
+ * other folders are not read, so neither their faults nor their ids are noticed: use
+ * it only to check the game that is already running from that folder.
+ */
+export async function loadLibraryConfiguration(configPath, { onlyRoot } = {}) {
   let configValue;
   try {
     configValue = await readJson(configPath, "config");
@@ -128,6 +133,7 @@ export async function loadLibraryConfiguration(configPath) {
 
   for (const entry of config.games) {
     const root = isAbsolute(entry.path) ? resolve(entry.path) : resolve(configDir, entry.path);
+    if (onlyRoot !== undefined && root !== onlyRoot) continue;
     const manifestPath = resolve(root, "boardgame.json");
     const manifest = parseManifest(await readJson(manifestPath, "manifest"));
 
@@ -141,8 +147,8 @@ export async function loadLibraryConfiguration(configPath) {
   return { games: installed, ...(config.publicOrigin === undefined ? {} : { publicOrigin: config.publicOrigin }) };
 }
 
-export async function loadLibrary(configPath) {
-  return (await loadLibraryConfiguration(configPath)).games;
+export async function loadLibrary(configPath, options) {
+  return (await loadLibraryConfiguration(configPath, options)).games;
 }
 
 export function toPublicGame(game) {

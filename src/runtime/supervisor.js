@@ -203,6 +203,15 @@ export class RuntimeSupervisor {
   }
 
   /**
+   * Folder the running game was started from, or undefined when `gameId` is not
+   * running. Host-private: it is deliberately not part of the runtime snapshot.
+   */
+  getRunningRoot(gameId) {
+    const record = this.#active;
+    return record?.gameId === gameId && record.status === GAME_LIFECYCLE_STATUS.RUNNING ? record.root : undefined;
+  }
+
+  /**
    * Non-null while a stored ownership record could not be interpreted at all, so
    * Nexus cannot tell what may still be running and refuses to start anything.
    */
@@ -361,6 +370,7 @@ export class RuntimeSupervisor {
         gameId,
         revision: randomUUID(),
         identity: installedGameIdentity(game),
+        root: game.root,
         lease,
         execution,
         exitPromise,
