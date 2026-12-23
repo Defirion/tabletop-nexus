@@ -400,6 +400,8 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         response.once("close", releaseStream);
       }
       try {
+        // Nobody asked to switch protocols, yet writeHead would pass a 101 on.
+        if (backendResponse.statusCode === 101) throw new Error("Unrequested protocol switch");
         response.writeHead(
           backendResponse.statusCode ?? 502,
           proxyResponseHeaders(backendResponse.headers),
@@ -429,6 +431,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         return;
       }
       if (!response.headersSent) {
+        refused = true; // answered: the "close" that follows an error must not undo it
         sendNoGame(request, response, 502, "GAME_UNAVAILABLE");
       } else {
         response.destroy();

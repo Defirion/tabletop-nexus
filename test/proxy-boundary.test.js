@@ -102,11 +102,23 @@ test("an impossible answer from a game is an error page, never a crash or a hang
     "HTTP/1.1 099 Impossible\r\nContent-Length: 0\r\n\r\n",
     "HTTP/1.1 000 Impossible\r\nContent-Length: 0\r\n\r\n",
     "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n",
+    "HTTP/1.1 101 Switching Protocols\r\n\r\n",
     "HTTP/1.1 200 OK\r\nBroken\r\n\r\n", "not http\r\n\r\n",
   ]) {
     const received = await raw(head("GET", "/games/runtime-fixture/"), { until: /GAME_UNAVAILABLE/, ms: 1_500 });
     assert.match(received, /^HTTP\/1\.1 502 [^]*"GAME_UNAVAILABLE"/, answer);
   }
+});
+
+test("a game that drops one request does not cost the answers queued beside it", async (t) => {
+  const game = createServer((request, response) => {
+    if (request.url === "/broken") request.socket.destroy();
+    else setTimeout(() => response.end("slow answer"), 200);
+  });
+  const { raw, head } = await nexus(t, game);
+  const received = await raw(head("GET", "/games/runtime-fixture/slow") + head("GET", "/games/runtime-fixture/broken")
+    + head("GET", "/healthz"), { until: /"ok":true/, ms: 2_000 });
+  assert.match(received, /slow answer[^]* 502 [^]*"GAME_UNAVAILABLE"[^]*"ok":true/);
 });
 
 const until = async (check, message) => {
