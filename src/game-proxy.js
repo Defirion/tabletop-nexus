@@ -160,9 +160,18 @@ function proxyRequestHeaders(headers, upgrade) {
     result[lowerName] = value;
   }
   result[PROXY_HOP_HEADER] = "1";
+  // Always tell the game exactly where this request ends. Node sends a GET, DELETE
+  // or OPTIONS body bare unless it is given framing, and the game would then read
+  // that body as the next request on a connection shared by every player.
+  delete result["content-length"];
   if (upgrade) {
+    // No body is forwarded with an upgrade, so none may be announced either.
     result.connection = "Upgrade";
     result.upgrade = headers.upgrade;
+  } else if (headers["transfer-encoding"] !== undefined) {
+    result["transfer-encoding"] = "chunked";
+  } else if (headers["content-length"] !== undefined) {
+    result["content-length"] = headers["content-length"];
   }
   return result;
 }
@@ -488,6 +497,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         method: request.method,
         path: route.backendPath,
         headers: proxyRequestHeaders(request.headers, true),
+        agent: false, // never share this connection with ordinary requests
       });
     } catch {
       releaseTarget();

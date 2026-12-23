@@ -1,0 +1,95 @@
+// What one visitor, or one misbehaving game, can do to everyone else through the proxy.
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { connect, createServer as createTcpServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { createNexusServer } from "../src/server.js";
+
+const origin = "https://play.nexus.test";
+const delay = (ms) => new Promise((done) => setTimeout(done, ms));
+const listen = async (t, server) => {
+  const sockets = new Set();
+  server.on("connection", (socket) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => { for (const socket of sockets) socket.destroy(); server.close(done); }));
+  return server.address().port;
+};
+
+/** Nexus in front of `game`, any server standing in for the running game. */
+async function nexus(t, game, { surface = "player", playerLimits } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "nexus-boundary-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const configPath = join(root, "nexus.config.json");
+  await writeFile(configPath, JSON.stringify({ games: [{ path: fileURLToPath(new URL("../fixtures/runtime-game/", import.meta.url)) }] }));
+  const gamePort = game === null ? null : await listen(t, game);
+  const events = [];
+  const server = createNexusServer(configPath, {
+    ...(surface === "lan" ? {} : { surface, origin, playerLimits }),
+    supervisor: {
+      getActiveRuntime: () => null, getState: () => ({ status: "running" }),
+      acquireActiveRuntime: () => gamePort === null ? null : { host: "127.0.0.1", port: gamePort, release() {} },
+    },
+    audit: { count: (event) => events.push(event), record: async () => undefined },
+  });
+  const port = await listen(t, server);
+  const head = (method, path, address = "203.0.113.1", extra = "") =>
+    `${method} ${path} HTTP/1.1\r\nHost: play.nexus.test\r\nCF-Connecting-IP: ${address}\r\n${extra}\r\n`;
+  /** Sends bytes on one connection and resolves with everything received in `ms`, or once `until` matches. */
+  const raw = (text, { ms = 5_000, until } = {}) => new Promise((done) => {
+    let answer = "";
+    const socket = connect(port, "127.0.0.1");
+    const finish = () => { clearTimeout(timer); socket.destroy(); done(answer); };
+    const timer = setTimeout(finish, ms);
+    socket.on("data", (chunk) => { answer += chunk; if (until?.test(answer)) finish(); });
+    socket.on("error", () => undefined).once("close", finish);
+    socket.write(text);
+  });
+  return { server, port, raw, head, events };
+}
+
+const chunked = (body) => `${Buffer.byteLength(body).toString(16)}\r\n${body}\r\n0\r\n\r\n`;
+const answered = /\r\n\r\n[^]*(?:end)/;
+
+test("a request body can never become a second request to the game or answer another player", async (t) => {
+  const seen = [];
+  const game = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    seen.push([request.method, request.url, body]);
+    if (request.url === "/planted") await delay(300);
+    response.end(`${request.url === "/planted" ? "planted answer" : `hand of ${request.headers.cookie}`} end`);
+  });
+  const { raw, head } = await nexus(t, game);
+  const path = "/games/runtime-fixture/move";
+  for (const hidden of ["/__nexus/status", "/planted"]) {
+    const body = `GET ${hidden} HTTP/1.1\r\nHost: x\r\n\r\n`;
+    for (const [method, extra, payload] of [
+      ...["GET", "HEAD", "DELETE", "OPTIONS", "POST"].map((name) => [name, "Transfer-Encoding: chunked\r\n", chunked(body)]),
+      ["GET", `Content-Length: ${body.length}\r\n`, body],
+      ["GET", `Connection: keep-alive, content-length\r\nContent-Length: ${body.length}\r\n`, body],
+      ["POST", `Connection: keep-alive, transfer-encoding\r\nTransfer-Encoding: chunked\r\n`, chunked(body)],
+    ]) {
+      seen.length = 0;
+      assert.match(await raw(head(method, path, undefined, extra) + payload, { until: method === "HEAD" ? /\r\n\r\n/ : answered }), /^HTTP\/1\.1 200 /);
+      const victim = await raw(head("GET", "/games/runtime-fixture/hand", "203.0.113.2", "Cookie: alice\r\n"), { until: answered });
+      assert.match(victim, /hand of alice end/, `${method} ${extra}`);
+      assert.deepEqual(seen, [[method, "/move", body], ["GET", "/hand", ""]], `${method} ${extra}`);
+    }
+  }
+});
+
+test("a body length declared on a WebSocket upgrade cannot swallow the next player's request", async (t) => {
+  // Like many event-stream games: no WebSocket support, and answers without reading a body.
+  const lengths = [];
+  const game = createServer((request, response) => { lengths.push(request.headers["content-length"]); response.end(`${request.url} end`); });
+  const { raw, head } = await nexus(t, game);
+  const upgrade = `Origin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n`;
+  assert.match(await raw(head("GET", "/games/runtime-fixture/socket", undefined, `${upgrade}Content-Length: 60\r\n`), { until: answered }), /^HTTP\/1\.1 200 /);
+  assert.match(await raw(head("GET", "/games/runtime-fixture/hand", "203.0.113.2"), { until: answered, ms: 1_500 }), /\/hand end/);
+  assert.deepEqual(lengths, [undefined, undefined]);
+});
