@@ -190,10 +190,9 @@ docker cp tabletop-nexus:/var/lib/nexus-audit ./nexus-audit-$(date +%F)
 
 ## Update Nexus itself
 
-```bash
-cd ~/tabletop-nexus && git pull
-docker compose -f deploy/compose.yaml up -d --build
-```
+Follow [Updates and rollback](PROXMOX.md#updates-and-rollback): check out the chosen commit, build it under a **new** `NEXUS_IMAGE` tag, and keep the old image so you can go back without rebuilding.
+
+Pass **every** `-f` file this installation already uses. Running `compose.yaml` alone on an isolated installation succeeds, but puts games back inside the Nexus container. Afterwards, the Nexus log must still say `Game isolation: runner at /run/nexus-runner`.
 
 Stop the active game in the portal first. Recreating the container ends every process inside it, games included, and Nexus starts with no active game. `docker stop` sends `SIGTERM`, which Nexus handles by stopping the active game before exiting.
 
