@@ -186,3 +186,30 @@ test("a player who reloads a stopped, unknown or broken game sees a page back to
     }
   }
 });
+
+test("a WebSocket visitor who keeps talking but never reads is dropped before the game fills up", async (t) => {
+  let written = 0;
+  const game = createServer();
+  game.on("upgrade", (_request, socket) => {
+    socket.on("error", () => undefined).resume();
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+    // A game that broadcasts without watching how far behind each player is.
+    const timer = setInterval(() => { written += 65_536; socket.write(Buffer.alloc(65_536, 97)); }, 1);
+    socket.once("close", () => clearInterval(timer));
+  });
+  const { port, head } = await nexus(t, game, { playerLimits: { idleMs: 60_000, stalledDownloadMs: 300, messageBurst: 10_000 } });
+  const upgrade = head("GET", "/games/runtime-fixture/socket", undefined,
+    `Origin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n`);
+  const join = (reads) => {
+    const visitor = { closed: false, socket: connect(port, "127.0.0.1") };
+    visitor.socket.on("error", () => undefined).once("close", () => { visitor.closed = true; });
+    visitor.socket.write(upgrade);
+    if (reads) visitor.socket.resume();
+    const ping = setInterval(() => visitor.socket.write(Buffer.from([0x89, 0x80, 0, 0, 0, 0])), 20);
+    t.after(() => { clearInterval(ping); visitor.socket.destroy(); });
+    return visitor;
+  };
+  const [reader, idler] = [join(true), join(false)];
+  await until(() => idler.closed, "the visitor who never reads is still connected");
+  assert.equal(reader.closed, false, "a player who reads is unaffected");
+});

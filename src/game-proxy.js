@@ -569,6 +569,22 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       }
       socket.pipe(fromClient);
       backendSocket.pipe(socket);
+      if (visit) {
+        // Sending keeps a connection from ever looking silent, so a visitor who sends
+        // but does not read needs the same limit as an unread download. Otherwise the
+        // game's unsent messages to them pile up in its memory.
+        let unread = null;
+        const caughtUp = () => { clearTimeout(unread); unread = null; };
+        backendSocket.on("data", () => {
+          if (unread !== null || !socket.writableNeedDrain) return;
+          unread = setTimeout(() => {
+            visit.report("player.unread-connection");
+            cancelUpstream();
+            socket.destroy();
+          }, visit.limits.stalledDownloadMs);
+        });
+        socket.on("drain", caughtUp).once("close", caughtUp);
+      }
       socket.resume();
       backendSocket.resume();
     });
