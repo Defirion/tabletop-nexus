@@ -18,9 +18,18 @@ const from = (address) => ({ headers: { "cf-connecting-ip": address } });
 test("visitors are grouped by one trustworthy address", () => {
   for (const [value, expected] of [
     ["203.0.113.9", "203.0.113.9"], ["::ffff:203.0.113.9", "203.0.113.9"],
-    ["2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"], ["2001:DB8:1:2::9", "2001:db8:1:2::/64"], ["::1", "0:0:0:0::/64"],
+    ["2001:db8:1:2:3:4:5:6", "2001:db8:1::/48"], ["2001:DB8:1:ff02::9", "2001:db8:1::/48"], ["::1", "0:0:0::/48"],
     ["203.0.113.9, 198.51.100.1", "unattributed"], ["spoof", "unattributed"], [undefined, "unattributed"],
   ]) assert.equal(clientSource({ "cf-connecting-ip": value, "x-forwarded-for": "198.51.100.1" }), expected, String(value));
+});
+
+test("one home IPv6 line cannot take every live connection", () => {
+  const limits = createPlayerLimits();
+  const join = (address) => limits.admit(from(address), { upgrade: true })?.openStream() ?? null;
+  // Home lines are commonly given 256 or more /64 networks to use as they like.
+  for (let network = 0; network < 8; network += 1) for (let index = 0; index < 32; index += 1) join(`2001:db8:1:${network}::1`);
+  assert.equal(limits.usage().streams, PLAYER_LIMITS.streamsPerSource);
+  assert.notEqual(join("203.0.113.7"), null, "a friend can still join");
 });
 
 test("allowances refill, are separate per visitor, and cannot exhaust memory", () => {

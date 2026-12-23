@@ -123,9 +123,10 @@ outside that network. Operation and checks: [`deploy/TUNNEL.md`](../deploy/TUNNE
 
 The player surface alone is limited (`src/player-limits.js`); LAN and admin are not.
 Visitors are grouped by `CF-Connecting-IP`, trustworthy only because nothing but the
-tunnel connector can open the player socket. IPv6 visitors are grouped by /64, and
-requests without a usable address share one allowance. This is not identity: friends
-behind one home router count as one visitor, so the values allow for a whole table.
+tunnel connector can open the player socket. IPv6 visitors are grouped by /48, the most
+one customer usually gets, and requests without a usable address share one allowance.
+This is not identity: friends behind one home router count as one visitor, so the
+values allow for a whole table.
 
 | Limit | Per visitor | Everyone | When exceeded |
 | --- | --- | --- | --- |
@@ -135,7 +136,7 @@ behind one home router count as one visitor, so the values allow for a whole tab
 | WebSockets and event streams | 32 | 128 | 429 |
 | Request body | 256 KiB | - | 413 |
 | WebSocket message / rate | 64 KiB / 240 at once, then 60/s per connection | - | that connection closes |
-| Waiting | headers 10 s, whole request 30 s, stalled download 30 s, silent connection 150 s | - | connection closes |
+| Waiting | headers 10 s, whole request 30 s, unread download or WebSocket 30 s, silent connection 150 s | - | connection closes |
 
 WebSocket frames are checked as they pass, never decoded or stored; unmasked frames,
 reserved bits and other protocol errors also close the connection. The limits do not
@@ -305,6 +306,8 @@ A leftover runtime occupies the single active slot and keeps its private port cl
 Routes HTTP and upgrade/WebSocket traffic from `/games/<id>/...` to the correct active private game runtime. It must remain transport-agnostic and must not inspect game payloads.
 
 The proxy resolves only a canonical raw game ID against the configured registry and routes only when that same game is the supervisor's active `running` runtime. The browser-facing game prefix is removed and the remaining path/query is forwarded to the private listener. `/games/<id>` redirects permanently to the canonical mount root `/games/<id>/`, preserving its query, so browser-relative resources remain within the game mount. Request and response bodies are streamed rather than buffered, so ordinary HTTP bodies, SSE, and other long-lived responses retain their transport behavior. A downstream disconnect is registered before target resolution and cancels any corresponding upstream request. If an upstream HTTP or rejected-upgrade response aborts, errors, or closes incomplete after headers, Nexus destroys the downstream response/socket rather than leaving it hung. WebSocket upgrades use the same route resolution and private runtime port; Node socket piping supplies backpressure, and Nexus removes WebSocket extension negotiation rather than enabling compression implicitly.
+
+Nexus sets the framing of every request it sends to a game: chunked when the player's request was, otherwise the declared length, and nothing on an upgrade. Requests share pooled connections to the game, so an unframed body would be read as the next request, reaching the reserved namespace or answering another player. Upgrades never use a pooled connection. An answer that cannot be relayed, such as an impossible status, becomes `502 GAME_UNAVAILABLE`. Someone opening a missing or stopped game in a browser sees a short page linking to the library; other requests get JSON.
 
 HTTP hop-by-hop fields are not forwarded. Client-supplied client-attribution and URL-override values (`Forwarded`, `X-Forwarded-*`, `X-Original-Forwarded-*`, `CF-*`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL` and `X-Rewrite-URL`) are also removed at the current local/LAN boundary so games cannot mistake attacker-supplied attribution for Nexus-derived data. A future trusted-ingress attribution policy remains part of the R6 remote-play gate.
 

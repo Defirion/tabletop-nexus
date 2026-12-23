@@ -38,8 +38,9 @@ export const PLAYER_MAX_CONNECTIONS = 2_048;
 
 /**
  * Visitor address set by Cloudflare. Trustworthy only because the player socket
- * admits nothing but the tunnel connector. One IPv6 customer usually holds a
- * whole /64, so that is one source. Anything unclear shares a single allowance.
+ * admits nothing but the tunnel connector. One IPv6 customer can hold up to a /48,
+ * so that is one source: counted by /64, a single home line could take every live
+ * connection. Anything unclear shares a single allowance.
  */
 export function clientSource(headers) {
   const value = headers["cf-connecting-ip"];
@@ -54,7 +55,7 @@ export function clientSource(headers) {
     const [high, low] = [parseInt(groups[6], 16), parseInt(groups[7], 16)];
     return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
   }
-  return `${groups.slice(0, 4).join(":")}::/64`;
+  return `${groups.slice(0, 3).join(":")}::/48`;
 }
 
 function createBucket(capacity, perSecond, now) {
