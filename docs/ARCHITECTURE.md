@@ -81,6 +81,10 @@ cannot select the expected Host/origin. A TLS terminator must preserve the
 configured Host. Nexus-owned pages/API responses add CSP, frame denial, nosniff
 and no-referrer headers; those headers do not impose a game-wide CSP.
 
+If Cloudflare Access puts an e-mail login in front, its header and its cookies
+(`CF_Authorization`, `CF_AppSession`, `CF_Binding`) name the visitor. The proxy removes
+both, so games never learn who logged in. Nexus itself does not check that login.
+
 The `player` surface retains the static portal, health, read-only `/api/games`
 and registered-game HTTP/WS proxy. Lifecycle routes return 404 regardless of
 headers or caller. Its API adds `surface: "player"`, uses the configured player
