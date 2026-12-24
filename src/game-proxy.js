@@ -32,6 +32,9 @@ export const PROXY_HOP_HEADER = "x-nexus-hop";
 // Would let one game's service worker control the portal and the other games, and stay
 // in a player's browser after that game is stopped.
 const WITHHELD_RESPONSE_HEADERS = new Set(["sec-websocket-extensions", "service-worker-allowed"]);
+// Set on the player address by Cloudflare Access: a signed login with the player's
+// e-mail address. The header copy starts with "cf-"; no game may see the cookie either.
+const ACCESS_COOKIES = new Set(["CF_Authorization", "CF_AppSession", "CF_Binding"]);
 const UNTRUSTED_FORWARDING_PREFIXES = ["cf-", "x-forwarded-", "x-original-forwarded-"];
 
 function asciiEqualsIgnoreCase(value, expected) {
@@ -146,6 +149,14 @@ function connectionHeaderNames(headers) {
   return names;
 }
 
+/** The Cookie header without Cloudflare's login, otherwise unchanged; undefined when nothing is left. */
+function gameCookies(value) {
+  const parts = value.split(";");
+  const kept = parts.filter((part) => !ACCESS_COOKIES.has(part.split("=", 1)[0].trim()));
+  if (kept.length === parts.length) return value;
+  return kept.join(";").trim() || undefined;
+}
+
 function proxyRequestHeaders(headers, upgrade) {
   const connectionNames = connectionHeaderNames(headers);
   const result = {};
@@ -162,6 +173,10 @@ function proxyRequestHeaders(headers, upgrade) {
       continue;
     }
     result[lowerName] = value;
+  }
+  if (result.cookie !== undefined) {
+    result.cookie = gameCookies(result.cookie);
+    if (result.cookie === undefined) delete result.cookie;
   }
   result[PROXY_HOP_HEADER] = "1";
   // Always tell the game exactly where this request ends. Node sends a GET, DELETE

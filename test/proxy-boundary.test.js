@@ -110,6 +110,25 @@ test("an impossible answer from a game is an error page, never a crash or a hang
   }
 });
 
+test("a game never receives the e-mail login that Cloudflare Access keeps in a cookie", async (t) => {
+  const seen = [];
+  const game = createServer((request, response) => { seen.push(request.headers.cookie); response.end("end"); });
+  game.on("upgrade", (request, socket) => { seen.push(request.headers.cookie); socket.end("HTTP/1.1 400 end\r\nContent-Length: 0\r\n\r\n"); });
+  const { raw, head } = await nexus(t, game);
+  const upgrade = `Origin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n`;
+  for (const extra of ["", upgrade]) {
+    for (const [sent, kept] of [
+      ["CF_Authorization=a.b.c", undefined],
+      ["seat=1; CF_Authorization=a.b.c;CF_AppSession=x; CF_Binding=y; name=a=b", "seat=1; name=a=b"],
+      ["seat=1;cf_seat=2; my_CF_Authorization=3", "seat=1;cf_seat=2; my_CF_Authorization=3"],
+    ]) {
+      seen.length = 0;
+      await raw(head("GET", "/games/runtime-fixture/hand", undefined, `${extra}Cookie: ${sent}\r\n`), { until: answered, ms: 1_500 });
+      assert.deepEqual(seen, [kept], `${sent} ${extra}`);
+    }
+  }
+});
+
 test("a game that drops one request does not cost the answers queued beside it", async (t) => {
   const game = createServer((request, response) => {
     if (request.url === "/broken") request.socket.destroy();
