@@ -38,7 +38,7 @@ const page = (title, heading, body) => `<!doctype html>
 `;
 
 export const CLOSED_PAGE = page("Tabletop Nexus is closed", "The table is closed",
-  "The host has not opened it yet. Reload this page when game night starts.");
+  "The host has not opened it yet, or game night is over. When you are expected, reload this page.");
 
 /** For a player who opens or reloads a game that was stopped, switched or lost. */
 export const NO_GAME_PAGE = page("Game not available", "This game is not on the table",

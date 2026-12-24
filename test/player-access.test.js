@@ -60,6 +60,8 @@ test("the host's switch closes players at once, needs a record to open, and neve
   const page = await send("player", "/games/runtime-fixture/", { headers: { accept: "text/html,*/*" } });
   assert.deepEqual([page.status, page.headers["cache-control"]], [503, "no-store"]);
   assert.match(page.body, /table is closed/);
+  // The same page meets a friend who is early and one who stays after the host has closed.
+  assert.match(page.body, /not opened it yet, or game night is over/);
   assert.doesNotMatch(page.body, /fixture/i);
   assert.equal((await send("player", "/healthz")).status, 200);
   assert.equal((await send("player", "/games/runtime-fixture/socket", upgrade)).status, 503);
