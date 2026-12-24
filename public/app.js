@@ -482,7 +482,8 @@ function confirmEndSession(gameId, operation) {
       cancel.removeEventListener("click", onCancel);
       proceed.removeEventListener("click", onContinue);
       dialog.removeEventListener("cancel", onEscape);
-      dialog.close();
+      if (typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
       resolve(accepted);
     };
     const onCancel = () => finish(false);
@@ -491,7 +492,9 @@ function confirmEndSession(gameId, operation) {
     cancel.addEventListener("click", onCancel);
     proceed.addEventListener("click", onContinue);
     dialog.addEventListener("cancel", onEscape);
-    dialog.showModal();
+    // Safari before 15.4 has no <dialog> methods: fall back to showing the box in place.
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
   });
 }
 
