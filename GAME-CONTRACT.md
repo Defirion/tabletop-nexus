@@ -133,6 +133,22 @@ Every compatible game has a server-authoritative shared-state model: browsers su
 
 When a game has multiplayer sessions or rooms, its normal landing page must expose game-owned joinable sessions and a way to create a session. It must recover the current game experience after an ordinary browser refresh or transient network interruption without requiring the original HTTP, WebSocket, or SSE connection to survive. Exact room, seat, reconnect-token, and authorization mechanisms remain game-owned.
 
+### When a game leaves the table
+
+A page that is still open when the host stops its game, starts another one or closes the player site only notices a lost connection. It may ask Nexus why. Any request to an address under its own `BASE_PATH/`, best `HEAD BASE_PATH/`, is then answered with status `503` and this header:
+
+| `X-Nexus-Table` | Meaning |
+|---|---|
+| `empty` | this game is not running, and no other one is |
+| `other` | this game is not running, and another one is, or is starting |
+| `closed` | the host has closed the player site; nothing is said about any game |
+
+Every other answer, and no answer, means "keep reconnecting": the header is left out while this game is starting, stopping or running, and Nexus removes it from a game's own responses. This is optional. A page that uses it:
+
+- asks only after it lost its connection, and believes the header only when several answers in a row, over about 10 seconds, carry it: the host may be restarting the game;
+- offers a link to `/`, except for `closed`;
+- goes on reconnecting, takes the message back when it succeeds, and never gives up a seat because of the header.
+
 ## TV-less and dedicated-display requirements
 
 Every compatible game must be completely playable **without a dedicated TV/display client**. A game may use a shared browser, individual player devices, a combined host/player view, or another layout that preserves the complete experience without a separate display.
