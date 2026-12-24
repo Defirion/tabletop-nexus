@@ -32,20 +32,25 @@ export function createPlayerAccess() {
 /** Tells a page that is still open why its game is gone. See "When a game leaves the table" in GAME-CONTRACT.md. */
 export const TABLE_HEADER = "x-nexus-table";
 
-/** Self-contained, so it needs no other request to a site that may be closed. */
+/**
+ * Self-contained, so it needs no other request to a site that may be closed. It looks
+ * again by itself, without a script, for old browsers inside chat apps. The refresh names
+ * no address on purpose: the browser keeps the one it is on, with a game's `?room=`.
+ */
 const page = (title, heading, body) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="10">
 <title>${title}</title>
 <style>body{box-sizing:border-box;margin:0;min-height:100vh;display:grid;place-content:center;padding:1.5rem;text-align:center;background:#2f5d50;color:#f4ebdd;font:1.1rem/1.5 Georgia,serif}a{color:inherit}</style>
 </head><body><h1>${heading}</h1><p>${body}</p></body></html>
 `;
 
-export const CLOSED_PAGE = page("Tabletop Nexus is closed", "The table is closed",
-  "The host has not opened it yet, or game night is over. When you are expected, reload this page.");
+export const CLOSED_PAGE = page("Tabletop Nexus", "The table is closed",
+  "The host has not opened it yet, or game night is over. Leave this page open: the game opens by itself when the host lets everyone in.");
 
-/** For a player who opens or reloads a game that was stopped, switched or lost. */
+/** For a player who opens or reloads a game that was stopped, switched or lost. It opens by itself when that game is back. */
 export const NO_GAME_PAGE = page("Game not available", "This game is not on the table",
-  'The host may have stopped it or switched to another game. <a href="/">See what is being played</a>.');
+  'The host may have stopped it or switched to another game. If it comes back, it opens here by itself. <a href="/">See what is being played</a>.');
 
 /** True when a person is opening the address, rather than a page or game fetching it. */
 export function wantsPage(request) {

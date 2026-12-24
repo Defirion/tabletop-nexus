@@ -66,6 +66,22 @@ test("the host's switch closes players at once, needs a record to open, and neve
   assert.equal((await send("player", "/healthz")).status, 200);
   assert.equal((await send("player", "/games/runtime-fixture/socket", upgrade)).status, 503);
 
+  // Nothing a player sends can open, close or change anything, not even the host page's own request.
+  const tryEverything = async (status) => {
+    const { revision } = supervisor.getActiveRuntime();
+    const before = [playerAccess.isOpen, playerAccess.version, revision];
+    for (const path of ["/api/players/open", "/api/players/close", "/api/games/runtime-fixture/start", "/api/games/runtime-fixture/stop", "/api/games/other-game/start"]) {
+      for (const origin of [adminOrigin, playerOrigin]) {
+        const answer = await send("player", path, { method: "POST", headers: { origin, "x-nexus-action": "1",
+          "x-nexus-active-game": "runtime-fixture", "x-nexus-runtime-revision": revision } });
+        assert.equal(answer.status, status, path);
+      }
+    }
+    assert.deepEqual([playerAccess.isOpen, playerAccess.version, supervisor.getActiveRuntime().revision], before);
+    assert.equal(supervisor.getActiveRuntime().status, "running");
+  };
+  await tryEverything(503);
+
   // Only the host surface operates it, with the same protection as Start and Stop.
   assert.equal((await change("open", { origin: "https://evil.example" })).status, 403);
   assert.equal((await change("open", { "x-nexus-action": "" })).status, 403);
@@ -78,7 +94,7 @@ test("the host's switch closes players at once, needs a record to open, and neve
   record = async () => undefined;
   assert.equal((await change("open")).status, 200);
   assert.deepEqual(await reported(), { open: true });
-  assert.equal((await send("player", "/api/players/close", { method: "POST", headers: { "x-nexus-action": "1" } })).status, 404);
+  await tryEverything(404);
   assert.equal((await send("player", "/games/runtime-fixture/")).status, 200);
   const live = await open("player", "/games/runtime-fixture/socket", upgrade);
   assert.equal(live.status, 101);
