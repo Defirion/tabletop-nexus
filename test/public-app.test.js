@@ -42,7 +42,7 @@ async function portal(initial, { qr = false, origin = "http://nexus.test:3000", 
   const calls = [];
   const context = createContext({
     document, window: { location: { origin } }, URL, TextEncoder,
-    AbortSignal, setInterval() {}, setTimeout() {}, clearTimeout() {},
+    AbortSignal, AbortController, setInterval() {}, setTimeout() {}, clearTimeout() {},
     ...(clipboard ? { navigator: { clipboard } } : {}), fetch: async (path, options) => {
       calls.push({ path, options });
       if (networkError) throw new Error("offline");
