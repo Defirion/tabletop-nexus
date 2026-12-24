@@ -46,7 +46,7 @@ const page = (title, heading, body) => `<!doctype html>
 `;
 
 export const CLOSED_PAGE = page("Tabletop Nexus", "The table is closed",
-  "The host has not opened it yet, or game night is over. Leave this page open: the game opens by itself when the host lets everyone in.");
+  "The host has not opened it yet, or game night is over. Leave this page open: it opens by itself when the host lets everyone in.");
 
 /** For a player who opens or reloads a game that was stopped, switched or lost. It opens by itself when that game is back. */
 export const NO_GAME_PAGE = page("Game not available", "This game is not on the table",

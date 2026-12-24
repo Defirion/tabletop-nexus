@@ -194,7 +194,7 @@ async function copyLink(key, href, label) {
     clearStaleFeedback();
     return;
   }
-  feedbackRoot.textContent = `The ${label} link was copied. ${library.players ? "Paste it to your friends." : "Paste it to anyone on this network."}`;
+  feedbackRoot.textContent = `The ${label} link was copied. ${library.players || library.surface === "player" ? "Paste it to your friends." : "Paste it to anyone on this network."}`;
   copied = key;
   clearStaleFeedback();
   clearTimeout(copiedTimer);

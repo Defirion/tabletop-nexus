@@ -315,7 +315,7 @@ test("portal shares the game link from the phone's own menu, and only where ther
   const shared = [];
   const written = [];
   let answer = async () => undefined;
-  const p = await portal({ ...running(), publicOrigin: "https://play.nexus.test" }, { qr: true,
+  const p = await portal({ ...running(), surface: "player", publicOrigin: "https://play.nexus.test" }, { qr: true,
     clipboard: { writeText: async (text) => { written.push(text); } }, share: (data) => { shared.push({ ...data }); return answer(); } });
   assert.deepEqual(button(p).map((node) => [node.textContent, node.dataset.focusKey]), [["Share the link", "game-a:play-share"]],
     "for the game, not for the board display");
@@ -330,7 +330,7 @@ test("portal shares the game link from the phone's own menu, and only where ther
   button(p)[0].dispatchEvent(new Event("click"));
   await settle();
   assert.deepEqual(written, ["https://play.nexus.test/games/game-a/"]);
-  assert.match(p.text("action-feedback"), /game link was copied/);
+  assert.match(p.text("action-feedback"), /game link was copied.*to your friends/);
 });
 
 test("portal warns that a QR built from a loopback origin only works on the host", async () => {
