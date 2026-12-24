@@ -38,6 +38,16 @@ test("server health and empty-library API are runnable without local config", as
   const html = await portal.text();
   assert.match(html, /Tabletop Nexus/);
 
+  // What a chat app shows for a shared link, readable without running any script.
+  const meta = Object.fromEntries([...html.matchAll(/<meta (?:name|property)="([^"]+)" content="([^"]*)" \/>/g)].map(([, name, content]) => [name, content]));
+  assert.equal(meta["og:type"], "website");
+  assert.equal(meta["og:site_name"], "Tabletop Nexus");
+  assert.equal(meta["og:title"], "Tabletop Nexus");
+  assert.match(meta["og:description"], /No app or login needed\.$/);
+  assert.equal(meta.description, meta["og:description"]);
+  assert.equal(meta["twitter:card"], "summary", "the large card needs a picture");
+  assert.equal(meta["og:url"], undefined, "some apps would then drop the rest of the link");
+
   // The portal's QR generator is served as a classic script ahead of app.js.
   assert.ok(html.indexOf('src="/qr.js"') !== -1 && html.indexOf('src="/qr.js"') < html.indexOf('src="/app.js"'));
   const qr = await fetch(`${origin}/qr.js`);
