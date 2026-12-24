@@ -24,6 +24,9 @@ const STATIC_FILES = new Map([
   ["/qr.js", { file: "qr.js", type: "text/javascript; charset=utf-8" }],
   ["/app.js", { file: "app.js", type: "text/javascript; charset=utf-8" }],
   ["/styles.css", { file: "styles.css", type: "text/css; charset=utf-8" }],
+  // Browsers that do not take an SVG icon, and pages without a link to one, ask for the .ico by themselves.
+  ["/favicon.svg", { file: "favicon.svg", type: "image/svg+xml" }],
+  ["/favicon.ico", { file: "favicon.ico", type: "image/x-icon" }],
   // Bundled portal fonts (SIL Open Font License; see public/fonts/LICENSE-*.txt).
   ["/fonts/alfa-slab-one-latin-400-normal.woff2", { file: "fonts/alfa-slab-one-latin-400-normal.woff2", type: "font/woff2" }],
   ["/fonts/caveat-latin-600-normal.woff2", { file: "fonts/caveat-latin-600-normal.woff2", type: "font/woff2" }],

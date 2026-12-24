@@ -45,6 +45,15 @@ test("server health and empty-library API are runnable without local config", as
   assert.match(qr.headers.get("content-type"), /^text\/javascript/);
   assert.match(await qr.text(), /globalThis\.nexusQr/);
 
+  // The tab icon: the one the page names, and the one browsers ask for by themselves.
+  for (const [path, type, start] of [["/favicon.svg", "image/svg+xml", "<svg"], ["/favicon.ico", "image/x-icon", "\0\0\x01\0"]]) {
+    assert.ok(html.includes(`href="${path}"`), path);
+    const icon = await fetch(`${origin}${path}`);
+    assert.equal(icon.status, 200, path);
+    assert.equal(icon.headers.get("content-type"), type);
+    assert.ok(Buffer.from(await icon.arrayBuffer()).toString("latin1").startsWith(start), path);
+  }
+
   // Fonts are bundled, so the portal works offline and makes no third-party requests.
   const styles = await (await fetch(`${origin}/styles.css`)).text();
   for (const source of [html, styles]) assert.doesNotMatch(source, /(?:https?:)?\/\/(?!www\.w3\.org\/2000\/svg)[\w.-]+\.\w/);
