@@ -640,7 +640,8 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       const status = backendResponse.statusCode ?? 502;
       const reason = backendResponse.statusMessage ?? "Bad Gateway";
       const headers = proxyResponseHeaders(backendResponse.headers);
-      const lines = [`HTTP/1.1 ${status} ${reason}`];
+      // The connector shares its connections between players, and this one ends here.
+      const lines = [`HTTP/1.1 ${status} ${reason}`, "connection: close"];
       for (const [name, value] of Object.entries(headers)) {
         for (const item of Array.isArray(value) ? value : [value]) {
           lines.push(`${name}: ${item}`);
@@ -667,7 +668,9 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
     });
     backendRequest.once("error", () => {
       releaseTarget();
-      if (!socket.destroyed) {
+      // Never a second answer behind one that has already begun.
+      if (backendResponse !== undefined) socket.destroy();
+      else if (!socket.destroyed) {
         sendSocketResponse(socket, 502, "Bad Gateway", JSON.stringify({ error: "GAME_UNAVAILABLE" }));
       }
     });

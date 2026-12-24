@@ -129,6 +129,22 @@ test("a game never receives the e-mail login that Cloudflare Access keeps in a c
   }
 });
 
+test("a refused WebSocket gets exactly one answer, on a connection nobody is told to reuse", async (t) => {
+  let answer;
+  const game = createTcpServer((socket) => socket.on("error", () => undefined).once("data", () => socket.write(answer)));
+  const { raw, head } = await nexus(t, game);
+  const upgrade = `Origin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n`;
+  for (answer of [
+    "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\nno",
+    "HTTP/1.1 204 No Content\r\nContent-Length: 4\r\n\r\nmore",
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\nbroken\r\n",
+  ]) {
+    const received = await raw(head("GET", "/games/runtime-fixture/socket", undefined, upgrade), { ms: 1_500 });
+    assert.equal(received.match(/HTTP\/1\.1 /g)?.length, 1, received);
+    assert.match(received, /\r\nconnection: close\r\n/i, received);
+  }
+});
+
 test("a game that drops one request does not cost the answers queued beside it", async (t) => {
   const game = createServer((request, response) => {
     if (request.url === "/broken") request.socket.destroy();
