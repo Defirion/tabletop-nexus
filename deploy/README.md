@@ -152,7 +152,7 @@ docker compose -f deploy/compose.yaml -f deploy/compose.isolated.yaml -f deploy/
 
 | | Players | Host controls |
 | --- | --- | --- |
-| Reached through | Unix socket in the `player-socket` volume, group 2100 only | `127.0.0.1:8400` on this machine |
+| Reached through | Unix socket in the `player-socket` volume, group 2100 only | `127.0.0.1:8400` on this machine, unless `NEXUS_ADMIN_BIND_IP` is set |
 | Can start or stop games | No | Yes |
 | Serves game pages | Yes | No; links lead to the player address |
 
@@ -165,16 +165,27 @@ sudo tailscale serve --bg --https=443 127.0.0.1:8400
 sudo tailscale serve status
 ```
 
-Without Tailscale on this machine, for example when it runs on your firewall, leave host
-controls on the loopback address and open them through SSH from your own PC. Set
+**When Tailscale runs on your firewall** and routes to this machine, publish host controls on
+the machine's own address, so a phone on your tailnet can open them. For example:
+
+```bash
+NEXUS_ADMIN_BIND_IP=192.168.1.20
+NEXUS_ADMIN_ORIGIN=http://192.168.1.20:8400
+```
+
+Then open `http://192.168.1.20:8400`. There is no login: every device your firewall lets
+reach that address can operate Nexus, so allow only your own. The tunnel container can reach
+this port too. Nexus refuses requests carrying Cloudflare's headers, which stops a tunnel
+pointed there by mistake, but not someone who has taken over the connector itself.
+Over plain http the page has no **Share the link** button; tap the QR code to copy the link.
+
+To keep host controls off the network altogether, leave them on the loopback address and
+open them through SSH from your own PC instead. Set
 `NEXUS_ADMIN_ORIGIN=http://localhost:8400`, then run this on the PC and open that address:
 
 ```bash
 ssh -N -L 8400:127.0.0.1:8400 <user>@<vm-address>
 ```
-
-`NEXUS_ADMIN_BIND_IP` can publish host controls on the machine's network address instead.
-There is no login, so everyone your firewall lets reach that address can operate Nexus.
 
 With Tailscale Serve, `status` must describe it as available within your tailnet only. Never use `tailscale funnel`, which publishes to the internet; Nexus refuses Funnel and Cloudflare traffic on this address as a safety net. Limit who can reach the machine with Tailscale access rules: everyone who can open this address can operate Nexus. Turn it off with `sudo tailscale serve --https=443 127.0.0.1:8400 off`.
 

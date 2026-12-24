@@ -110,7 +110,7 @@ deployment work. Host/CSRF checks do not authenticate a raw local process.
 
 The player surface starts closed on every Nexus start (`src/player-access.js`), so a
 restart or power cut never puts it back online by itself. While closed it answers 503,
-with a fixed page for browsers, and reveals no library or game state; only `/healthz`
+with a fixed page for browsers that looks again every 10 seconds, and reveals no library or game state; only `/healthz`
 still works. The admin surface opens and closes it with `POST /api/players/open` and
 `/close`, under the same origin and header checks as Start and Stop. Closing destroys
 every player connection, works during a game action and does not wait for the audit log.
@@ -122,8 +122,9 @@ view of the player socket, so Nexus updates cannot start it and `docker stop
 tabletop-nexus-tunnel` stays in force across reboots. Its grace period is 2 seconds
 instead of 30, or a kill would leave live games connected. It has ordinary bridge
 networking, so a hostile change to the tunnel's settings in Cloudflare could reach the
-LAN; restricting that is VM firewall work. Host controls are bound to the VM's loopback,
-outside that network. Operation and checks: [`deploy/TUNNEL.md`](../deploy/TUNNEL.md).
+LAN; restricting that is VM firewall work. Host controls are bound to the VM's loopback by
+default, outside that network; published on the VM's own address with
+`NEXUS_ADMIN_BIND_IP`, they are within the connector's reach. Operation and checks: [`deploy/TUNNEL.md`](../deploy/TUNNEL.md).
 
 #### Player limits
 

@@ -30,7 +30,11 @@ still load after the site is closed. To remove Cloudflare's copies, purge its ca
 ## Before you start
 
 - The [split profile](README.md#separate-players-from-host-controls) is running on the
-  VM, and you can open the host page through Tailscale.
+  VM, and you can open the host page through Tailscale. If Tailscale runs on your firewall,
+  the host page is on the VM's own address, for example `http://192.168.1.20:8400`
+  ([settings](README.md#separate-players-from-host-controls)). The connector can then reach
+  that port as well. Nexus refuses requests with Cloudflare's headers there, but never
+  publish that address in the tunnel.
 - `NEXUS_PLAYER_ORIGIN` is the public address you will create below. Changing it
   later needs Nexus to be recreated.
 - Your domain is active in your Cloudflare account, with two-factor sign-in enabled.
@@ -95,15 +99,16 @@ says the external volume is missing, the split profile is not running. Set
 Use a phone with Wi-Fi off, in a private window. Check each step before the next one.
 
 1. Open your public address. Expect **The table is closed**.
-2. On the host page, press **Open player site** and start a game. The phone can join.
+2. On the host page, press **Open player site** and start a game. The phone opens the
+   player site by itself within about 10 seconds, and can join.
 3. With the game open on the phone, press **Close player site**. The phone loses the
-   game, and reloading shows the closed page. Open it again.
+   game, and reloading shows the closed page, which opens by itself once you open the site again.
 4. On the VM, run `docker stop tabletop-nexus-tunnel`. The phone gets a Cloudflare
    error page, and the host page still works over Tailscale. Reboot the VM and confirm that
    `docker ps` does not list the tunnel. Start it again with step 3 of this guide.
 5. From another device, use the Cloudflare row in the table above. Confirm the phone
    gets an error, then restore the published application and save the new token.
-6. The phone must get a "not found" answer for `/admin`, and your Tailscale address
+6. The phone must get a "not found" answer for `/admin`, and the host page's address
    must not open on it.
 
 Then confirm the host page's actions were recorded:

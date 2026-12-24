@@ -30,6 +30,17 @@ Unix-socket connection check and an opt-in cloudflared profile for account/VM
 preparation. It has no games or administration and does not publish the working
 LAN service. A successful tunnel-to-check-page test is not gameplay acceptance.
 
+**Owner's decisions, 24 December 2026.** They take precedence over anything older in this document:
+
+- **No login of any kind for players:** no e-mail code, account, app or VPN. Friends get
+  a link in a chat, or scan the QR code, and play.
+- **Anyone may open a table** in the game that is running.
+- **Only the host page starts, stops or changes the game**, and opens or closes the
+  player site. The player site has no request that can do any of these.
+
+Tailscale may run on the VM or on the firewall in front of it. Section 2.4 describes both
+and what the second one leaves open.
+
 ## 1. Product goal
 
 The target experience is deliberately low-friction:
@@ -99,6 +110,20 @@ If a game needs private rooms, join codes, host admission, or random room IDs, t
 
 Tailscale is the initial admin identity/network boundary. Configure explicit Tailscale grants/ACLs for the intended administrator identity/device(s); do not rely on broad default tailnet reachability.
 
+**When Tailscale runs on the firewall** and routes to the VM, publish the host page on the
+VM's own address, over plain http, for example `NEXUS_ADMIN_BIND_IP=192.168.1.20` and
+`NEXUS_ADMIN_ORIGIN=http://192.168.1.20:8400`. What that means:
+
+- There is no login on the host page. Every device the firewall lets reach that address
+  can operate Nexus, so the firewall and Tailscale rules are the boundary.
+- **The tunnel container can reach the host page's port.** With the default loopback
+  address it could not. Nexus refuses requests carrying Cloudflare's headers
+  (`CF-Connecting-IP`, `CF-Ray`), so a tunnel pointed there by mistake shows nothing.
+  That is a safety net, not a wall: someone who took over the connector itself could
+  leave those headers out. Only a firewall rule on the VM that keeps the tunnel container
+  away from that port would close this.
+- Games still cannot reach it, because the isolated runner has no network.
+
 The public Cloudflare route must never expose process-control or admin endpoints.
 
 Because public traffic intentionally reaches game runtimes on the same VM, Tailscale alone is not the whole local boundary: the game-runtime execution context must also be unable to connect to the Nexus admin listener. Browser CSRF/Host/frame protections do not authenticate a raw local process and cannot substitute for that host-local isolation.
@@ -144,9 +169,11 @@ The initial invitation is the stable Nexus URL, not a secret or per-game bearer 
 https://play.example.com/
 ```
 
-Nexus should provide **Copy invite link** and **Show QR code**. The QR encodes the same canonical HTTPS URL.
+The portal shows a QR code for the running game; tapping it copies the link. On https it also has **Share the link**, which opens the phone's own share menu. Browsers do not offer that on a plain-http host page.
 
-The host starts games privately. Players use the public portal to enter a running game. Games create/manage rooms themselves.
+In practice the owner shares a game's table link in a chat. A friend who taps it too early, or after the game was stopped, gets a page that looks again every 10 seconds at the same address, so the game opens by itself.
+
+The host starts games privately. Players may also use the public portal to enter a running game. Games create/manage rooms themselves, and anyone may open one.
 
 ### 2.7 Idle shutdown
 
@@ -442,7 +469,7 @@ High-level desired network state:
 ```text
 Public inbound to VM:                              none
 Cloudflare:                                        outbound tunnel
-Tailscale:                                         explicit admin-only access
+Tailscale (on the VM or on the firewall):          explicit admin-only access
 Nexus -> game ports:                               local/private
 Game ports -> LAN/internet:                        unreachable
 Game runtime -> Nexus player socket:               denied

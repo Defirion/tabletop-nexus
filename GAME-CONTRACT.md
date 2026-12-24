@@ -149,6 +149,13 @@ Every other answer, and no answer, means "keep reconnecting": the header is left
 - offers a link to `/`, except for `closed`;
 - goes on reconnecting, takes the message back when it succeeds, and never gives up a seat because of the header. It does not promise the old seat either: a stop usually ends the tables of the game.
 
+### Joining by a link from a chat (recommended)
+
+Not required, and Nexus does not check it. Friends usually join by tapping a link in a chat app, and the host's phone is the one that shared it.
+
+- **Link preview.** Put `description`, `og:title`, `og:description` and `og:image` in the HTML as the server sends it, because chat apps run no JavaScript. `og:image` must be a full address: build it from the request's `Host` header, which Nexus passes on unchanged, and `BASE_PATH`. Accept only a plain hostname with an optional port there, and leave the picture out otherwise. Leave `og:url` out, because some apps would then drop a room code from the link. Never show a room code, a player's name or anything about a running game.
+- **Host role.** Opening a share menu or a chat puts the host's page in the background, and phones then drop its connection. The table, the seat and the host role should survive that. Do not pass the role on by itself: after about two minutes, offer the others a way to take over. A host who comes back earlier is still the host, and one who chooses to leave passes the role on at once.
+
 ## TV-less and dedicated-display requirements
 
 Every compatible game must be completely playable **without a dedicated TV/display client**. A game may use a shared browser, individual player devices, a combined host/player view, or another layout that preserves the complete experience without a separate display.
