@@ -7,7 +7,7 @@ const source = await readFile(new URL("../public/app.js", import.meta.url), "utf
 const qrSource = await readFile(new URL("../public/qr.js", import.meta.url), "utf8");
 
 // Small DOM boundary double; behavior is exercised by the actual portal script.
-async function portal(initial, { qr = false, origin = "http://nexus.test:3000", clipboard } = {}) {
+async function portal(initial, { qr = false, origin = "http://nexus.test:3000", clipboard, share } = {}) {
   const nodes = new Map();
   const document = new EventTarget();
   class Element extends EventTarget {
@@ -43,7 +43,7 @@ async function portal(initial, { qr = false, origin = "http://nexus.test:3000", 
   const context = createContext({
     document, window: { location: { origin } }, URL, TextEncoder,
     AbortSignal, AbortController, setInterval() {}, setTimeout() {}, clearTimeout() {},
-    ...(clipboard ? { navigator: { clipboard } } : {}), fetch: async (path, options) => {
+    ...(clipboard || share ? { navigator: { clipboard, share } } : {}), fetch: async (path, options) => {
       calls.push({ path, options });
       if (networkError) throw new Error("offline");
       if (options.method === "POST") {
@@ -304,6 +304,33 @@ test("portal copies the absolute link when a QR ticket is pressed and keeps focu
   tickets(blocked)[0].dispatchEvent(new Event("click"));
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(blocked.text("action-feedback"), /blocked copying/);
+});
+
+test("portal shares the game link from the phone's own menu, and only where there is one", async () => {
+  const button = (p) => p.controls().filter((node) => /-share$/.test(node.dataset.focusKey));
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  assert.equal(button(await portal(running(), { qr: true, clipboard: {} })).length, 0, "a plain-http page has no share menu");
+  assert.equal(button(await portal(library([game()]), { qr: true, share: async () => undefined })).length, 0, "nothing to share before ready");
+
+  const shared = [];
+  const written = [];
+  let answer = async () => undefined;
+  const p = await portal({ ...running(), publicOrigin: "https://play.nexus.test" }, { qr: true,
+    clipboard: { writeText: async (text) => { written.push(text); } }, share: (data) => { shared.push({ ...data }); return answer(); } });
+  assert.deepEqual(button(p).map((node) => [node.textContent, node.dataset.focusKey]), [["Share the link", "game-a:play-share"]],
+    "for the game, not for the board display");
+  button(p)[0].dispatchEvent(new Event("click"));
+  assert.deepEqual(shared, [{ title: "game-a", text: "Join my table in game-a", url: "https://play.nexus.test/games/game-a/" }],
+    "opened inside the tap itself");
+  answer = async () => { throw Object.assign(new Error("closed"), { name: "AbortError" }); };
+  button(p)[0].dispatchEvent(new Event("click"));
+  await settle();
+  assert.deepEqual([written.length, p.text("action-feedback")], [0, ""], "closing the menu is not an error");
+  answer = async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); };
+  button(p)[0].dispatchEvent(new Event("click"));
+  await settle();
+  assert.deepEqual(written, ["https://play.nexus.test/games/game-a/"]);
+  assert.match(p.text("action-feedback"), /game link was copied/);
 });
 
 test("portal warns that a QR built from a loopback origin only works on the host", async () => {

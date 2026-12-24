@@ -202,6 +202,23 @@ async function copyLink(key, href, label) {
   render();
 }
 
+// The phone's own share menu. Browsers offer it on https (and localhost) only, so not on a plain-http host page.
+function shareButton(game, href, key) {
+  const button = textElement("button", "token paper share-link", "Share the link");
+  button.type = "button";
+  button.dataset.focusKey = `${key}-share`;
+  button.addEventListener("click", async () => {
+    try {
+      // Called inside the tap itself: browsers refuse it after anything awaited.
+      await navigator.share({ title: game.name, text: `Join my table in ${game.name}`, url: href });
+    } catch (error) {
+      // AbortError: the person closed the menu.
+      if (error?.name !== "AbortError") await copyLink(key, href, "game");
+    }
+  });
+  return button;
+}
+
 function qrTicket(label, href, key) {
   let source;
   try {
@@ -329,6 +346,9 @@ function renderTable(game, locked) {
       const link = gameLink(text, path, `${game.id}:${kind}`, style);
       actions.append(link);
       if (globalThis.nexusQr) pad.append(qrTicket(label, link.href, `${game.id}:${kind}`));
+      if (kind === "play" && typeof globalThis.navigator?.share === "function") {
+        pad.append(shareButton(game, link.href, `${game.id}:${kind}`));
+      }
     }
     if (library.players && !library.players.open) {
       pad.append(textElement("p", "pad-note", "These links show a closed page until you open the player site."));
