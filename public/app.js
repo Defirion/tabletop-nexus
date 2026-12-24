@@ -1,3 +1,9 @@
+// iOS 15 Safari has no AbortSignal.timeout (added in Safari 16).
+function timeoutSignal(ms) {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
 const gamesRoot = document.querySelector("#games");
 const tableRoot = document.querySelector("#table");
 const statusRoot = document.querySelector("#library-status");
@@ -447,7 +453,7 @@ async function loadLibrary() {
   const sequence = ++refreshSequence;
   let closed = false;
   try {
-    const response = await fetch("/api/games", { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+    const response = await fetch("/api/games", { cache: "no-store", signal: timeoutSignal(5_000) });
     const result = await response.json();
     if (sequence !== refreshSequence) return;
     closed = result.error === "PLAYERS_CLOSED";
@@ -510,7 +516,7 @@ async function runAction(gameId, operation) {
       method: "POST",
       headers: { "x-nexus-action": "1", "x-nexus-active-game": activeGameId,
         "x-nexus-runtime-revision": runtimeRevision },
-      signal: AbortSignal.timeout(45_000),
+      signal: timeoutSignal(45_000),
     });
     const result = await response.json();
     if (response.ok) feedbackContext = { gameId, status: operation === "start" ? "running" : "stopped" };
@@ -538,7 +544,7 @@ async function setPlayerAccess(operation) {
   render();
   try {
     const response = await fetch(`/api/players/${operation}`, {
-      method: "POST", headers: { "x-nexus-action": "1" }, signal: AbortSignal.timeout(10_000),
+      method: "POST", headers: { "x-nexus-action": "1" }, signal: timeoutSignal(10_000),
     });
     const result = await response.json();
     feedbackRoot.textContent = response.ok
