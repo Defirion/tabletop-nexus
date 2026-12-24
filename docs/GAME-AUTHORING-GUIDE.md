@@ -320,6 +320,8 @@ Reconnect behavior should satisfy these outcomes:
 - room/session/player identifiers remain opaque to Nexus;
 - the game owns admission, room lifecycle, host/player roles, and game-specific authorization.
 
+A page that is still open when its game leaves the table should say so instead of reconnecting for ever. `GAME-CONTRACT.md`, "When a game leaves the table", has the answer to look for; `table-watch` in Captain Flip, Pirate Island and Crosswire is the same small file and can be copied.
+
 Automatic reclaim of the exact prior seat is strongly preferred when the game's identity model supports it. Reconnect tokens/session identifiers are a common pattern, but their exact format, storage, validation, and handshake remain game-owned.
 
 ## Server authority: the server is the board

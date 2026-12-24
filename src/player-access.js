@@ -29,6 +29,9 @@ export function createPlayerAccess() {
   };
 }
 
+/** Tells a page that is still open why its game is gone. See "When a game leaves the table" in GAME-CONTRACT.md. */
+export const TABLE_HEADER = "x-nexus-table";
+
 /** Self-contained, so it needs no other request to a site that may be closed. */
 const page = (title, heading, body) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

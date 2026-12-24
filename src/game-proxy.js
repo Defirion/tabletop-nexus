@@ -1,6 +1,6 @@
 import { request as httpRequest } from "node:http";
 
-import { NO_GAME_PAGE, sendPage, wantsPage } from "./player-access.js";
+import { NO_GAME_PAGE, sendPage, TABLE_HEADER, wantsPage } from "./player-access.js";
 import { WebSocketGuard } from "./player-limits.js";
 
 const GAME_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -30,8 +30,8 @@ const UNTRUSTED_FORWARDING_HEADERS = new Set([
 // compromised game cannot point its socket back at a Nexus listener.
 export const PROXY_HOP_HEADER = "x-nexus-hop";
 // Would let one game's service worker control the portal and the other games, and stay
-// in a player's browser after that game is stopped.
-const WITHHELD_RESPONSE_HEADERS = new Set(["sec-websocket-extensions", "service-worker-allowed"]);
+// in a player's browser after that game is stopped. Only Nexus says what is on the table.
+const WITHHELD_RESPONSE_HEADERS = new Set(["sec-websocket-extensions", "service-worker-allowed", TABLE_HEADER]);
 const UNTRUSTED_FORWARDING_PREFIXES = ["cf-", "x-forwarded-", "x-original-forwarded-"];
 
 function asciiEqualsIgnoreCase(value, expected) {
@@ -301,6 +301,17 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
     throw new TypeError("supervisor.acquireActiveRuntime must be a function");
   }
 
+  /**
+   * What an open page of a game that cannot be reached may be told: "empty", "other",
+   * or undefined while its own game is starting, stopping or running.
+   */
+  function tableWithout(gameId) {
+    const active = supervisor.getActiveRuntime();
+    const alive = ["starting", "running"].includes(active?.status);
+    if (active?.gameId === gameId) return alive || active.status === "stopping" ? undefined : "empty";
+    return alive ? "other" : "empty";
+  }
+
   async function resolveTarget(route) {
     // Another game's broken manifest must not refuse players of the running game, so
     // that game is checked first, by the config and its own manifest alone. Whatever
@@ -382,6 +393,8 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       return;
     }
     if (target.kind === "unavailable") {
+      const table = tableWithout(route.gameId);
+      if (table !== undefined) response.setHeader(TABLE_HEADER, table);
       sendNoGame(request, response, 503, "GAME_UNAVAILABLE");
       return;
     }
