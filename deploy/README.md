@@ -165,7 +165,18 @@ sudo tailscale serve --bg --https=443 127.0.0.1:8400
 sudo tailscale serve status
 ```
 
-`status` must describe it as available within your tailnet only. Never use `tailscale funnel`, which publishes to the internet; Nexus refuses Funnel and Cloudflare traffic on this address as a safety net. Limit who can reach the machine with Tailscale access rules: everyone who can open this address can operate Nexus. Turn it off with `sudo tailscale serve --https=443 127.0.0.1:8400 off`.
+Without Tailscale on this machine, for example when it runs on your firewall, leave host
+controls on the loopback address and open them through SSH from your own PC. Set
+`NEXUS_ADMIN_ORIGIN=http://localhost:8400`, then run this on the PC and open that address:
+
+```bash
+ssh -N -L 8400:127.0.0.1:8400 <user>@<vm-address>
+```
+
+`NEXUS_ADMIN_BIND_IP` can publish host controls on the machine's network address instead.
+There is no login, so everyone your firewall lets reach that address can operate Nexus.
+
+With Tailscale Serve, `status` must describe it as available within your tailnet only. Never use `tailscale funnel`, which publishes to the internet; Nexus refuses Funnel and Cloudflare traffic on this address as a safety net. Limit who can reach the machine with Tailscale access rules: everyone who can open this address can operate Nexus. Turn it off with `sudo tailscale serve --https=443 127.0.0.1:8400 off`.
 
 A `403` from host controls usually means the address in the browser differs from `NEXUS_ADMIN_ORIGIN`. If Nexus will not start, its log names the missing or conflicting setting. `update-game.sh` works unchanged.
 

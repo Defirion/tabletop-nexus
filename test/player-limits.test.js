@@ -245,6 +245,19 @@ test("WebSocket abuse closes only that connection", async (t) => {
   assert.equal((await send("/games/runtime-fixture/")).status, 200);
 });
 
+test("another website cannot make a visitor's browser act in a game", async (t) => {
+  const { send, events } = await playerServer(t);
+  const act = (headers, method = "POST") => send("/games/runtime-fixture/api/echo", { method, headers });
+  for (const headers of [{ origin: "https://evil.example" }, { origin: "https://www.nexus.test", "sec-fetch-site": "same-site" },
+    { origin: "null", "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "cross-site" }]) {
+    for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await act(headers, method)).status, 403, `${method} ${JSON.stringify(headers)}`);
+  }
+  assert.equal(events.get("player.cross-site-request 203.0.113.1"), 12);
+  // Its own pages, tools without these headers, and following a link from a chat all work.
+  for (const headers of [{ origin, "sec-fetch-site": "same-origin" }, { origin: "null", "sec-fetch-site": "same-origin" }, {}]) assert.equal((await act(headers)).status, 200);
+  assert.equal((await act({ "sec-fetch-site": "cross-site" }, "GET")).status, 200);
+});
+
 test("ambiguous or malformed framing is refused before it reaches a game", async (t) => {
   const { raw, send, events } = await playerServer(t);
   const head = "POST /games/runtime-fixture/api/echo HTTP/1.1\r\nHost: play.nexus.test\r\nConnection: close\r\n";

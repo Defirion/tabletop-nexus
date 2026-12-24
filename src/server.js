@@ -166,6 +166,7 @@ async function isLanActionHost(request, configPath) {
 // Cloudflare and Tailscale Funnel add these to traffic from the public internet.
 // Administration must never arrive that way, even if a tunnel is misconfigured.
 const PUBLIC_INGRESS_HEADERS = ["cf-connecting-ip", "cf-ray", "tailscale-funnel-request"];
+const isPublicIngress = (request) => PUBLIC_INGRESS_HEADERS.some((name) => request.headers[name] !== undefined);
 
 // Who asked, for the audit log. Tailscale Serve sets these headers and drops any
 // sent by the browser, but they are reported identity: nothing is authorised by them.
@@ -180,6 +181,16 @@ function reportedActor(request, surface) {
     ...(single("tailscale-user-login") === undefined ? {} : { reportedUser: single("tailscale-user-login") }),
     address: isIP(forwarded ?? "") === 0 ? request.socket.remoteAddress : forwarded,
   };
+}
+
+/**
+ * A request that changes something, sent by another website through a visitor's
+ * browser. Upgrades have the same rule; following a link here stays possible.
+ */
+function isCrossSiteChange({ method, headers }, origin) {
+  if (["GET", "HEAD", "OPTIONS"].includes(method)) return false;
+  return headers["sec-fetch-site"] === "cross-site"
+    || (headers.origin !== undefined && headers.origin !== "null" && headers.origin !== origin);
 }
 
 function isWebSocketUpgrade({ method, headers }) {
@@ -202,7 +213,7 @@ export function createNexusServer(configPath, {
   // Origins are host-owned configuration; never infer them from forwarding headers.
   const expectedHost = surface === "lan" ? undefined : splitOriginHost(origin);
   const acceptsRequest = (request) => request.headers[PROXY_HOP_HEADER] === undefined
-    && !(surface === "admin" && PUBLIC_INGRESS_HEADERS.some((name) => request.headers[name] !== undefined))
+    && !(surface === "admin" && isPublicIngress(request))
     && (surface === "lan" || (
     request.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === "host").length === 1
     && request.headers.host?.toLowerCase() === expectedHost
@@ -244,7 +255,10 @@ export function createNexusServer(configPath, {
       const gameRoute = parsePublicGameRoute(request.url);
       if (gameRoute.kind !== "not-game") {
         if (surface === "admin") sendJson(response, 404, { error: "NOT_FOUND" }, method);
-        else await proxy.handleHttp(request, response, gameRoute, visit);
+        else if (surface === "player" && isCrossSiteChange(request, origin)) {
+          visit.report("player.cross-site-request");
+          sendJson(response, 403, { error: "REQUEST_FORBIDDEN" }, method);
+        } else await proxy.handleHttp(request, response, gameRoute, visit);
         return;
       }
       if (surface !== "lan") {
@@ -342,7 +356,7 @@ export function createNexusServer(configPath, {
       const action = /^\/api\/games\/([a-z0-9]+(?:-[a-z0-9]+)*)\/(start|stop)$/.exec(request.url ?? "");
       if (surface !== "player" && method === "POST" && action !== null) {
         if (!isPortalAction(request, surface === "admin" ? origin : undefined)
-          || (surface === "lan" && !await isLanActionHost(request, configPath))) {
+          || (surface === "lan" && (isPublicIngress(request) || !await isLanActionHost(request, configPath)))) {
           report("admin.forbidden-action", reportedActor(request, surface).address);
           sendJson(response, 403, { error: "ACTION_FORBIDDEN" });
           return;

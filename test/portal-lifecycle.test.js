@@ -167,6 +167,23 @@ test("LAN lifecycle actions refuse rebound hostnames but accept addresses, local
   assert.equal(supervisor.getActiveRuntime(), null);
 });
 
+test("a tunnel pointed at the LAN portal by mistake cannot start or stop a game", async (t) => {
+  const { configPath, origin, supervisor } = await setup(t);
+  // The likely slip: the public address is already the share address, so its Host is trusted.
+  await writeFile(configPath, JSON.stringify({ games: [{ path: "game-a" }], publicOrigin: "https://play.nexus.test" }));
+  const { request } = await import("node:http");
+  const start = (extra) => new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: new URL(origin).port, method: "POST", path: "/api/games/game-a/start", agent: false,
+      headers: { host: "play.nexus.test", "x-nexus-action": "1", "x-nexus-active-game": "", "x-nexus-runtime-revision": "", ...extra },
+    }, (response) => { response.resume(); response.once("end", () => resolve(response.statusCode)); });
+    req.once("error", reject);
+    req.end();
+  });
+  for (const marker of ["cf-connecting-ip", "cf-ray", "tailscale-funnel-request"]) assert.equal(await start({ [marker]: "1" }), 403, marker);
+  assert.equal(supervisor.getActiveRuntime(), null);
+  assert.equal(await start({}), 200, "the same request from the LAN still works");
+});
+
 test("portal reports startup progress, rejects overlap and rejects stale host actions", async (t) => {
   const { action, library, supervisor } = await setup(t, { args: ["--ready-delay-ms=400"] });
   const starting = action("game-a", "start");
