@@ -136,7 +136,7 @@ values allow for a whole table.
 | WebSockets and event streams | 32 | 128 | 429 |
 | Request body | 256 KiB | - | 413 |
 | WebSocket message / rate | 64 KiB / 240 at once, then 60/s per connection | - | that connection closes |
-| Waiting | headers 10 s, whole request 30 s, unread download or WebSocket 30 s, silent connection 150 s | - | connection closes |
+| Waiting | headers 10 s, whole request 30 s, unread download, event stream or WebSocket 30 s, silent connection 150 s | - | connection closes |
 
 WebSocket frames are checked as they pass, never decoded or stored; unmasked frames,
 reserved bits and other protocol errors also close the connection. The limits do not
@@ -309,7 +309,7 @@ The proxy resolves only a canonical raw game ID against the configured registry 
 
 Nexus sets the framing of every request it sends to a game: chunked when the player's request was, otherwise the declared length, and nothing on an upgrade. Requests share pooled connections to the game, so an unframed body would be read as the next request, reaching the reserved namespace or answering another player. Upgrades never use a pooled connection. An answer that cannot be relayed, such as an impossible status, becomes `502 GAME_UNAVAILABLE`. Someone opening a missing or stopped game in a browser sees a short page linking to the library; other requests get JSON.
 
-HTTP hop-by-hop fields are not forwarded. Client-supplied client-attribution and URL-override values (`Forwarded`, `X-Forwarded-*`, `X-Original-Forwarded-*`, `CF-*`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL` and `X-Rewrite-URL`) are also removed at the current local/LAN boundary so games cannot mistake attacker-supplied attribution for Nexus-derived data. A future trusted-ingress attribution policy remains part of the R6 remote-play gate.
+HTTP hop-by-hop fields are not forwarded. A game's `Service-Worker-Allowed` is removed, so its service worker can control only its own pages, never the portal or another game. Client-supplied client-attribution and URL-override values (`Forwarded`, `X-Forwarded-*`, `X-Original-Forwarded-*`, `CF-*`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL` and `X-Rewrite-URL`) are also removed at the current local/LAN boundary so games cannot mistake attacker-supplied attribution for Nexus-derived data. A future trusted-ingress attribution policy remains part of the R6 remote-play gate.
 
 The private runtime-management namespace is a deliberate exception to prefix forwarding. After the same path canonicalization used for security decisions and removal of `/games/<id>`, Nexus treats a first path segment that equals ASCII `__nexus` **case-insensitively** as reserved. Therefore `/__nexus`, `/__NEXUS`, `/__Nexus`, and any encoded form that canonicalizes to one of those case aliases are never player-proxyable, whether the target is the segment itself or anything beneath it. Nexus uses the canonical lowercase namespace only across the private Nexus-to-game management seam, including `GET /__nexus/status`.
 

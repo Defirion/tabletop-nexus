@@ -29,6 +29,9 @@ const UNTRUSTED_FORWARDING_HEADERS = new Set([
 // Marks every request Nexus sends to a game. Nexus refuses it on arrival, so a
 // compromised game cannot point its socket back at a Nexus listener.
 export const PROXY_HOP_HEADER = "x-nexus-hop";
+// Would let one game's service worker control the portal and the other games, and stay
+// in a player's browser after that game is stopped.
+const WITHHELD_RESPONSE_HEADERS = new Set(["sec-websocket-extensions", "service-worker-allowed"]);
 const UNTRUSTED_FORWARDING_PREFIXES = ["cf-", "x-forwarded-", "x-original-forwarded-"];
 
 function asciiEqualsIgnoreCase(value, expected) {
@@ -187,7 +190,7 @@ function proxyResponseHeaders(headers, upgrade = false) {
     }
     const hopByHop = HOP_BY_HOP_HEADERS.has(lowerName) || connectionNames.has(lowerName);
     const requiredUpgradeHeader = upgrade && (lowerName === "connection" || lowerName === "upgrade");
-    if ((hopByHop && !requiredUpgradeHeader) || lowerName === "sec-websocket-extensions") {
+    if ((hopByHop && !requiredUpgradeHeader) || WITHHELD_RESPONSE_HEADERS.has(lowerName)) {
       continue;
     }
     result[lowerName] = value;
@@ -247,6 +250,26 @@ function writeUpgradeHead(socket, response) {
     }
   }
   socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+}
+
+/**
+ * Drops a visitor of the player surface who leaves a live connection unread. New
+ * messages keep such a connection from ever looking silent, and the game's unsent
+ * messages to that visitor would pile up in its memory. Call it after piping
+ * `source` into `target`.
+ */
+function limitUnread(source, target, visit, drop) {
+  if (!visit) return;
+  let unread = null;
+  const caughtUp = () => { clearTimeout(unread); unread = null; };
+  source.on("data", () => {
+    if (unread !== null || !target.writableNeedDrain) return;
+    unread = setTimeout(() => {
+      visit.report("player.unread-connection");
+      drop();
+    }, visit.limits.stalledDownloadMs);
+  });
+  target.on("drain", caughtUp).once("close", caughtUp);
 }
 
 /**
@@ -424,6 +447,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         return;
       }
       backendResponse.pipe(response);
+      if (eventStream) limitUnread(backendResponse, response, visit, () => response.destroy());
       const destroyDownstream = () => {
         if (!response.destroyed) {
           response.destroy();
@@ -489,22 +513,9 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       socket.destroy();
     });
     socket.pause();
-    // Sending keeps a connection from ever looking silent, so a visitor who sends
-    // but does not read needs the same limit as an unread download. Otherwise the
-    // game's unsent messages to them pile up in its memory.
-    const limitUnread = (source) => {
-      if (!visit) return;
-      let unread = null;
-      const caughtUp = () => { clearTimeout(unread); unread = null; };
-      source.on("data", () => {
-        if (unread !== null || !socket.writableNeedDrain) return;
-        unread = setTimeout(() => {
-          visit.report("player.unread-connection");
-          cancelUpstream();
-          socket.destroy();
-        }, visit.limits.stalledDownloadMs);
-      });
-      socket.on("drain", caughtUp).once("close", caughtUp);
+    const dropUnread = () => {
+      cancelUpstream();
+      socket.destroy();
     };
     const connection = { socket, cancelUpstream };
     upgraded.add(connection);
@@ -601,7 +612,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       }
       socket.pipe(fromClient);
       backendSocket.pipe(socket);
-      limitUnread(backendSocket);
+      limitUnread(backendSocket, socket, visit, dropUnread);
       socket.resume();
       backendSocket.resume();
     });
@@ -622,7 +633,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       }
       socket.write(`${lines.join("\r\n")}\r\n\r\n`);
       backendResponse.pipe(socket);
-      limitUnread(backendResponse);
+      limitUnread(backendResponse, socket, visit, dropUnread);
       // Once the whole answer is sent, a visitor who never hangs up is disconnected.
       socket.once("finish", () => endSocket(socket));
       const destroySocket = () => {

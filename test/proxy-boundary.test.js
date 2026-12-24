@@ -248,3 +248,41 @@ test("a WebSocket visitor who keeps talking but never reads is dropped before th
   await until(() => idler.closed, "the visitor who never reads is still connected");
   assert.equal(reader.closed, false, "a player who reads is unaffected");
 });
+
+test("an event-stream visitor who never reads is dropped before the game fills up", async (t) => {
+  const game = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const timer = setInterval(() => response.write(`data: ${"a".repeat(65_536)}\n\n`), 1);
+    response.once("close", () => clearInterval(timer));
+  });
+  const { port, head, events } = await nexus(t, game, { playerLimits: { idleMs: 60_000, stalledDownloadMs: 300 } });
+  const join = (reads) => {
+    const visitor = { closed: false, socket: connect(port, "127.0.0.1") };
+    visitor.socket.on("error", () => undefined).once("close", () => { visitor.closed = true; });
+    visitor.socket.write(head("GET", "/games/runtime-fixture/events"));
+    if (reads) visitor.socket.resume();
+    t.after(() => visitor.socket.destroy());
+    return visitor;
+  };
+  const [reader, idler] = [join(true), join(false)];
+  // Nexus's end is what counts: a client that does not read never notices a close.
+  await until(() => events.includes("player.unread-connection"), "the visitor who never reads is still served");
+  idler.socket.resume();
+  await until(() => idler.closed, "the visitor who never reads is still connected");
+  await delay(400);
+  assert.equal(reader.closed, false, "a player who reads is unaffected");
+});
+
+test("a game cannot install a page helper that outlives it on the portal or other games", async (t) => {
+  // A service worker may only control pages above its own folder with this header's permission.
+  const game = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/javascript", "service-worker-allowed": "/", "x-game": "kept" });
+    response.end("/* worker end */");
+  });
+  for (const surface of ["player", "lan"]) {
+    const { raw, head } = await nexus(t, game.listening ? createServer(game.listeners("request")[0]) : game, { surface });
+    const answer = await raw(head("GET", "/games/runtime-fixture/worker.js"), { until: answered });
+    assert.match(answer, /x-game: kept/i);
+    assert.doesNotMatch(answer, /service-worker-allowed/i, surface);
+  }
+});
