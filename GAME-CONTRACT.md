@@ -145,9 +145,9 @@ A page that is still open when the host stops its game, starts another one or cl
 
 Every other answer, and no answer, means "keep reconnecting": the header is left out while this game is starting, stopping or running, and Nexus removes it from a game's own responses. This is optional. A page that uses it:
 
-- asks only after it lost its connection, and believes the header only when several answers in a row, over about 10 seconds, carry it: the host may be restarting the game;
+- asks only after it lost its connection, and believes `empty` only when several answers in a row, over about 10 seconds, carry it, because the host may be restarting the game; two answers are enough for `other` and `closed`;
 - offers a link to `/`, except for `closed`;
-- goes on reconnecting, takes the message back when it succeeds, and never gives up a seat because of the header.
+- goes on reconnecting, takes the message back when it succeeds, and never gives up a seat because of the header. It does not promise the old seat either: a stop usually ends the tables of the game.
 
 ## TV-less and dedicated-display requirements
 
