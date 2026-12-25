@@ -307,7 +307,7 @@ function releaseWhenConnected(backendSocket, release) {
   backendSocket.once("error", settle);
 }
 
-export function createGameProxy({ configPath, loadLibrary, supervisor }) {
+export function createGameProxy({ configPath, loadLibrary, supervisor, metrics = null }) {
   const upgraded = new Set();
   if (typeof loadLibrary !== "function") {
     throw new TypeError("loadLibrary must be a function");
@@ -414,6 +414,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
       return;
     }
     releaseTarget = target.runtime.release;
+    const answered = metrics?.gameRequest(route.gameId, route.backendPath);
 
     try {
       backendRequest = httpRequest({
@@ -475,6 +476,8 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         return;
       }
       backendResponse.pipe(response);
+      if (eventStream) metrics?.openLive(response);
+      else answered?.(response.statusCode, backendResponse.headers, backendResponse);
       if (eventStream) limitUnread(backendResponse, response, visit, () => response.destroy());
       const destroyDownstream = () => {
         if (!response.destroyed) {
@@ -622,6 +625,7 @@ export function createGameProxy({ configPath, loadLibrary, supervisor }) {
         return;
       }
       writeUpgradeHead(socket, backendResponse);
+      metrics?.openLive(socket);
       let fromClient = backendSocket;
       if (visit) {
         fromClient = new WebSocketGuard(visit.limits);

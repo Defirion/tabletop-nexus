@@ -173,6 +173,17 @@ Tailscale Serve and is evidence, not authentication: a process on the machine it
 could forge it. Anyone controlling the Nexus account or the machine can also edit the
 files, so copy them elsewhere if they must serve as independent evidence.
 
+#### Metrics
+
+With `NEXUS_AUDIT_DIR` set, `metrics.jsonl` in the same directory gets one summary line per
+minute with visitors, and one an hour otherwise (five parts of 10 MB): answer times until the
+game's first byte, failures, bytes, live connections, Nexus's own load, and the paths that were
+slowest, heaviest or asked for although Nexus never had them. It holds no visitor addresses
+or query strings, and path parts that may name a room, seat or person become `:id`. Requests for unknown
+pages are also counted as `player.unknown-path` in `security-events.jsonl`, with their source,
+even while the player site is closed. Unlike the audit log, metrics are optional: if they
+cannot be written, Nexus says so once and carries on. They are not served over HTTP.
+
 The game side is the isolated game runner below; same-identity LAN game launches do
 not satisfy that boundary. Every request Nexus sends to a game carries `X-Nexus-Hop`,
 and every Nexus listener refuses requests that have it.

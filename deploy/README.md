@@ -210,6 +210,14 @@ The log lives in the `audit-log` volume and survives updates. `docker compose do
 docker cp tabletop-nexus:/var/lib/nexus-audit ./nexus-audit-$(date +%F)
 ```
 
+### Check speed, probing and waste
+
+```bash
+bash ~/tabletop-nexus/deploy/health.sh      # the last 7 days; add a number for other days
+```
+
+It says in plain words whether games answer quickly, who is poking at the site and what is wasteful, and only reads. Times are measured on this machine: they show a slow game, not a friend's slow connection or phone. Probing shows what Nexus refused; it cannot recognise someone who misuses a game through its normal pages.
+
 ## Update Nexus itself
 
 Follow [Updates and rollback](PROXMOX.md#updates-and-rollback): check out the chosen commit, build it under a **new** `NEXUS_IMAGE` tag, and keep the old image so you can go back without rebuilding.

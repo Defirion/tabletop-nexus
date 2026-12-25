@@ -8,6 +8,7 @@ import { openAuditLog } from "./audit-log.js";
 import { PROXY_HOP_HEADER, createGameProxy, endSocket, parsePublicGameRoute } from "./game-proxy.js";
 import { CLOSED_PAGE, createPlayerAccess, sendPage, TABLE_HEADER, wantsPage } from "./player-access.js";
 import { PLAYER_MAX_CONNECTIONS, PLAYER_SERVER_OPTIONS, createPlayerLimits } from "./player-limits.js";
+import { openMetrics } from "./metrics.js";
 import { loadLibrary, loadLibraryConfiguration, toPublicGame } from "./registry.js";
 import { createIsolatedGameLauncher } from "./runtime/isolated-launcher.js";
 import { FileOwnershipJournal } from "./runtime/ownership-journal.js";
@@ -52,6 +53,17 @@ function sendClosed(request, response) {
   response.setHeader(TABLE_HEADER, "closed");
   if (wantsPage(request)) sendPage(request, response, 503, CLOSED_PAGE);
   else sendJson(response, 503, { error: "PLAYERS_CLOSED" }, request.method);
+}
+
+// Asked for by browsers, search engines and chat apps on their own.
+const ROUTINE_PATHS = /^\/(?:healthz|api\/games|robots\.txt|sitemap\.xml|ads\.txt|manifest\.json|browserconfig\.xml|favicon[\w.-]*|apple-touch-icon[\w.-]*|\.well-known\/.*)$/;
+
+/** A request for something Nexus never had: how scanners look for other products' weak spots. */
+function isProbe({ method, url }) {
+  // Game addresses and unreadable ones are judged, and counted, elsewhere.
+  if (parsePublicGameRoute(url).kind !== "not-game" || !URL.canParse(url ?? "/", "http://localhost")) return false;
+  const path = (url ?? "/").split("?", 1)[0];
+  return !["GET", "HEAD"].includes(method) || !(STATIC_FILES.has(path) || ROUTINE_PATHS.test(path));
 }
 
 const closeUpgradedByServer = new WeakMap();
@@ -211,6 +223,7 @@ export function createNexusServer(configPath, {
   audit = null,
   playerLimits,
   playerAccess = null,
+  metrics = null,
 } = {}) {
   if (!["lan", "admin", "player"].includes(surface)) throw new Error("Invalid Nexus surface");
   // Split surfaces are an opt-in construction seam, not a supported remote profile.
@@ -223,7 +236,7 @@ export function createNexusServer(configPath, {
     && request.headers.host?.toLowerCase() === expectedHost
     && (request.url ?? "").startsWith("/") && !request.url.startsWith("//")
   ));
-  const proxy = createGameProxy({ configPath, loadLibrary: loadGameLibrary, supervisor });
+  const proxy = createGameProxy({ configPath, loadLibrary: loadGameLibrary, supervisor, metrics });
   const report = (event, source) => audit?.count(event, source);
   // Only the public surface is limited; the LAN and admin surfaces are private.
   const limits = surface === "player" ? createPlayerLimits({ limits: playerLimits, report }) : null;
@@ -251,6 +264,11 @@ export function createNexusServer(configPath, {
         else if (surface === "admin") report("admin.forbidden-request", reportedActor(request, surface).address);
         sendJson(response, 403, { error: "REQUEST_FORBIDDEN" }, method);
         return;
+      }
+      if (request.url !== "/healthz") metrics?.request(response, visit?.source);
+      if (visit && isProbe(request)) {
+        visit.report("player.unknown-path");
+        metrics?.probe(request.url);
       }
       if (closed() && request.url !== "/healthz") {
         sendClosed(request, response);
@@ -512,6 +530,7 @@ export async function startNexusServer({
   configPath = resolve(process.env.NEXUS_CONFIG ?? "nexus.config.json"),
   supervisor = new RuntimeSupervisor(),
   audit = null,
+  metrics = null,
 } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`Invalid PORT: ${port}`);
@@ -520,7 +539,7 @@ export async function startNexusServer({
   // Establish what a previous Nexus process left behind before serving any
   // lifecycle state, so the portal's first answer is already truthful.
   await supervisor.recover?.();
-  const server = createNexusServer(resolve(configPath), { supervisor, audit });
+  const server = createNexusServer(resolve(configPath), { supervisor, audit, metrics });
   await listenOnTcp(server, port, host);
   return server;
 }
@@ -538,11 +557,11 @@ function listenOnTcp(server, port, host) {
  * connector in the socket's group can deliver their traffic.
  */
 export async function startSplitNexusServers({
-  host, port, configPath, supervisor, playerSocket, playerOrigin, adminOrigin, audit = null,
+  host, port, configPath, supervisor, playerSocket, playerOrigin, adminOrigin, audit = null, metrics = null,
 }) {
   await supervisor.recover?.();
   const playerAccess = createPlayerAccess();
-  const player = createNexusServer(configPath, { supervisor, surface: "player", origin: playerOrigin, audit, playerAccess });
+  const player = createNexusServer(configPath, { supervisor, surface: "player", origin: playerOrigin, audit, playerAccess, metrics });
   const admin = createNexusServer(configPath, { supervisor, surface: "admin", origin: adminOrigin, playerOrigin, audit, playerAccess });
   try {
     await listenOnProtectedSocket(player, playerSocket);
@@ -594,6 +613,11 @@ async function main() {
   const diagnosticWriter = new FileDiagnosticWriter();
   const auditDirectory = process.env.NEXUS_AUDIT_DIR;
   const audit = auditDirectory === undefined ? null : await openAuditLog({ directory: auditDirectory });
+  // Unlike the audit log, a missing metrics file never keeps Nexus from starting.
+  const metrics = auditDirectory === undefined ? null : await openMetrics({ directory: auditDirectory }).catch((error) => {
+    console.error(`Metrics are off (${error.code ?? error.message}).`);
+    return null;
+  });
   const recordEvent = async (event, fields) => {
     try { await audit?.record(event, fields); } catch (error) {
       console.error(`${event} could not be recorded (${error.code ?? error.message}).`);
@@ -616,8 +640,8 @@ async function main() {
     diagnostics,
   });
   const servers = split === null
-    ? [await startNexusServer({ host, port, configPath, supervisor, audit })]
-    : Object.values(await startSplitNexusServers({ host, port, configPath, supervisor, audit, ...split }));
+    ? [await startNexusServer({ host, port, configPath, supervisor, audit, metrics })]
+    : Object.values(await startSplitNexusServers({ host, port, configPath, supervisor, audit, metrics, ...split }));
   await recordEvent("nexus.started", { profile: split === null ? "lan" : "split", isolatedGames: runnerDirectory !== undefined });
   let shuttingDown = false;
   for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -628,6 +652,7 @@ async function main() {
       const finish = async (clean) => {
         await diagnostics.flush();
         await recordEvent("nexus.stopped", { signal, clean });
+        await metrics?.close().catch(() => undefined);
         await audit?.close().catch(() => undefined);
         process.exit(clean ? 0 : 1);
       };
@@ -650,6 +675,7 @@ async function main() {
   console.log(`Configuration: ${configPath}`);
   console.log(`Game isolation: ${runnerDirectory === undefined ? "off (games share the Nexus identity)" : `runner at ${runnerDirectory}`}`);
   console.log(`Audit log: ${auditDirectory ?? "off"}`);
+  console.log(`Metrics: ${metrics === null ? "off" : "on, beside the audit log"}`);
   console.log(`Host runtime diagnostics: ${diagnosticWriter.path}`);
 }
 

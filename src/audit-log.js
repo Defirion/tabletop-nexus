@@ -11,7 +11,7 @@ const MAX_SOURCES = 10;
 const APPEND = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0);
 
 /** One JSON object per line, flushed to disk before append() resolves. */
-class JsonLines {
+export class JsonLines {
   #path;
   #maxBytes;
   #keep;
