@@ -239,13 +239,14 @@ h1, h2, h3, p { margin: 0; }
   box-shadow: 2px 3px 0 #6e4a2a, 4px 6px 0 #4f331d, 8px 14px 16px -4px #000c; }
 .slot:hover .lid, .slot:focus-within .lid, .slot:active .lid { box-shadow: 2px 3px 0 #6e4a2a, 4px 6px 0 #4f331d, 14px 26px 26px -6px #000d; }
 
-/* generated box art until games can ship distributable artwork */
+/* the picture a game ships as its cover lies over a generated pattern, which shows when there is none */
 /* --cw is the width of the box in browsers without container units (Safari before 16); measured from 320 to 768 px */
 .cover { --cw: 12rem; position: absolute; inset: 0; container-type: inline-size; border-radius: 4px; overflow: hidden; color: #fff;
   background:
     radial-gradient(circle at 30% 18%, hsl(var(--hue) 85% 74% / .55), #0000 48%),
     repeating-linear-gradient(135deg, #ffffff12 0 6px, #0000 6px 12px),
     linear-gradient(165deg, hsl(var(--hue) 52% 46%), hsl(var(--hue2) 56% 24%)); }
+.cover-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .cover::after { content: ""; position: absolute; inset: 6%; border: 2px solid #fff4; border-radius: 3px; pointer-events: none; }
 .cover .glyph { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); font: 400 calc(var(--cw) * .44)/1 var(--slab); font: 400 44cqw/1 var(--slab); text-shadow: 0 4px 0 #0005; }
 .cover .band { position: absolute; left: 0; right: 0; top: 0; display: grid; gap: .1rem; padding: .55rem .6rem .6rem .8rem; background: linear-gradient(#000c 40%, #0000); }
@@ -282,6 +283,7 @@ dialog .seal { position: absolute; right: 1.1rem; top: -16px; width: 44px; heigh
   .play, .pad { flex-basis: 100%; }
   .pad { max-width: none; margin-top: 0; }
   .opened { aspect-ratio: 5/4; }
+  .booklet { right: 2%; width: 60%; padding: 3% 3.5% 3.5%; }
   .lid-leaning { height: 40%; }
   .scatter .cover { --cw: calc(50vw - 30px); }
   .scatter { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem .9rem; padding: 0; }

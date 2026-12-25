@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openAuditLog } from "./audit-log.js";
+import { coverMetadata, loadCover } from "./covers.js";
 import { PROXY_HOP_HEADER, createGameProxy, endSocket, parsePublicGameRoute } from "./game-proxy.js";
 import { CLOSED_PAGE, createPlayerAccess, sendPage, TABLE_HEADER, wantsPage } from "./player-access.js";
 import { PLAYER_MAX_CONNECTIONS, PLAYER_SERVER_OPTIONS, createPlayerLimits } from "./player-limits.js";
@@ -56,7 +57,7 @@ function sendClosed(request, response) {
 }
 
 // Asked for by browsers, search engines and chat apps on their own.
-const ROUTINE_PATHS = /^\/(?:healthz|api\/games|robots\.txt|sitemap\.xml|ads\.txt|manifest\.json|browserconfig\.xml|favicon[\w.-]*|apple-touch-icon[\w.-]*|\.well-known\/.*)$/;
+const ROUTINE_PATHS = /^\/(?:healthz|api\/games|covers\/[a-z0-9-]+|robots\.txt|sitemap\.xml|ads\.txt|manifest\.json|browserconfig\.xml|favicon[\w.-]*|apple-touch-icon[\w.-]*|\.well-known\/.*)$/;
 
 /** A request for something Nexus never had: how scanners look for other products' weak spots. */
 function isProbe({ method, url }) {
@@ -305,8 +306,9 @@ export function createNexusServer(configPath, {
         const { games, publicOrigin } = await loadLibraryConfiguration(configPath);
         // Links on the admin surface lead to the player surface, never to itself.
         const shareOrigin = playerOrigin ?? publicOrigin;
+        const covers = await Promise.all(games.map(coverMetadata));
         if (surface === "player") {
-          const playerGames = games.map((game) => {
+          const playerGames = games.map((game, index) => {
             const metadata = toPublicGame(game);
             const runtime = supervisor.acquireActiveRuntime(game);
             const ready = runtime !== null;
@@ -314,6 +316,7 @@ export function createNexusServer(configPath, {
             const basePath = `/games/${metadata.id}/`;
             return {
               ...metadata,
+              ...covers[index],
               status: ready ? "running" : "unavailable",
               ...(ready ? { playUrl: basePath,
                 ...(metadata.capabilities.dedicatedDisplay === true ? { boardUrl: `${basePath}board/` } : {}),
@@ -328,7 +331,7 @@ export function createNexusServer(configPath, {
           return;
         }
         sendJson(response, 200, {
-          games: games.map((game) => publicGame(game, supervisor)),
+          games: games.map((game, index) => ({ ...publicGame(game, supervisor), ...covers[index] })),
           ...(shareOrigin === undefined ? {} : { publicOrigin: shareOrigin }),
           runtime: publicRuntime(supervisor),
           ...((supervisor.getRecovery?.() ?? null) === null ? {} : {
@@ -440,6 +443,23 @@ export function createNexusServer(configPath, {
           }
         }
         return;
+      }
+
+      const coverId = /^\/covers\/([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(url.pathname)?.[1];
+      if ((method === "GET" || method === "HEAD") && coverId !== undefined) {
+        const game = (await loadLibrary(configPath)).find((entry) => entry.manifest.id === coverId);
+        const cover = game?.manifest.cover === undefined ? null : await loadCover(game).catch(() => null);
+        if (cover !== null) {
+          response.writeHead(200, {
+            "content-type": cover.type,
+            "content-length": cover.content.length,
+            "x-content-type-options": "nosniff",
+            // Private: a shared cache would go on showing it while the player site is closed.
+            "cache-control": url.searchParams.get("v") === cover.version ? "private, max-age=31536000, immutable" : "no-cache",
+          });
+          response.end(method === "HEAD" ? undefined : cover.content);
+          return;
+        }
       }
 
       if (method === "GET" || method === "HEAD") {

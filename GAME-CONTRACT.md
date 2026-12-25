@@ -22,6 +22,7 @@ Compatible games expose `boardgame.json` at the game repository root:
   "id": "example-game",
   "name": "Example Game",
   "description": "A short library-card description.",
+  "cover": "cover.webp",
   "players": { "min": 2, "max": 5 },
   "capabilities": {
     "tvLess": true,
@@ -47,7 +48,7 @@ Compatible games expose `boardgame.json` at the game repository root:
 
 `runtime.command` must identify a program the target operating system can execute directly. It is not a command line: shell built-ins, pipelines, redirects, or strings such as `npm run start:nexus` do not belong in this field. Keep every argument in `runtime.args`. Platform command shims that themselves require a shell are not portable Nexus launch targets; use the underlying executable entrypoint instead.
 
-`description` is an optional string. `capabilities.personalDevices` and `capabilities.dedicatedDisplay` are optional booleans. When `dedicatedDisplay` is `true`, it is also a compatibility promise: the game must provide the canonical public `BASE_PATH/board/` entrypoint described below. Games that omit it or set it to `false` have no board-route requirement. Unknown fields are ignored by schema 3 so games may carry their own metadata without widening Nexus's responsibility. A `runtime.healthPath` field has no Nexus meaning in schema 3; Nexus always polls the fixed readiness surface below.
+`description` is an optional string. `cover` is an optional relative path to a picture inside the game repository, with `/` between folders and a `.webp`, `.jpg`, `.jpeg` or `.png` name; the portal shows it on the game's box. A malformed path is an invalid manifest. A file that is missing, over 300 KB, outside the game folder or not one of those picture types is only left out, and the box shows the game's first letter. `capabilities.personalDevices` and `capabilities.dedicatedDisplay` are optional booleans. When `dedicatedDisplay` is `true`, it is also a compatibility promise: the game must provide the canonical public `BASE_PATH/board/` entrypoint described below. Games that omit it or set it to `false` have no board-route requirement. Unknown fields are ignored by schema 3 so games may carry their own metadata without widening Nexus's responsibility. A `runtime.healthPath` field has no Nexus meaning in schema 3; Nexus always polls the fixed readiness surface below.
 
 ## Public versus private metadata
 
@@ -56,6 +57,7 @@ The manifest is server-side runtime configuration. Nexus may expose these fields
 - `id`, `name`, `description`;
 - `players`;
 - `capabilities`;
+- the content of the `cover` picture, under Nexus's own address `/covers/<game-id>`;
 - Nexus-owned lifecycle status.
 
 Nexus must not expose configured filesystem roots, `runtime.command`, `runtime.args`, or the per-launch readiness token through its public API. Runtime details are execution authority, not library-card metadata.

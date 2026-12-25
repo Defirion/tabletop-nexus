@@ -418,3 +418,17 @@ test("a clipboard completion cannot restore stale feedback after a crash", async
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(p.text("action-feedback"), "");
 });
+
+test("a game with a cover shows it on its box, and falls back to its letter", async () => {
+  const p = await portal(library([game("game-a", { coverUrl: "/covers/game-a?v=1" }), game("game-b")]));
+  const all = (node) => [node, ...node.children.flatMap(all)];
+  const [first, second] = p.nodes.get("#games").children.map(all);
+  const picture = first.find((node) => node.tagName === "img");
+  assert.deepEqual([picture.src, picture.alt], ["/covers/game-a?v=1", ""]);
+  assert.ok(first.some((node) => node.className === "glyph"), "the letter lies under the picture");
+  assert.equal(second.some((node) => node.tagName === "img"), false);
+  let removed = false;
+  picture.remove = () => { removed = true; };
+  picture.dispatchEvent(new Event("error"));
+  assert.ok(removed);
+});

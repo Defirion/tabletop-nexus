@@ -6,6 +6,7 @@
 Related architecture documents:
 
 - `docs/DEPLOYMENT-MODEL.md` owns host/resource/deployment assumptions;
+- `docs/LOBBY-GUIDE.md` describes the lobby every game shares;
 - `docs/REMOTE-PLAY.md` owns public-ingress, proxy-hardening, attribution, and remote-play security requirements.
 
 This guide summarizes the consequences game authors need at the Nexus/game seam; it should not duplicate those deployment/security documents wholesale.
@@ -542,6 +543,21 @@ Reference measurements, 22 December 2026, local builds on desktop Chromium:
 | Pirate Island | 794 KB, 51 files | 1.7 MB, 77 files | 18 KB |
 
 Before Pirate Island had cache validators and text compression, the same WebP art cost 5.1 MB through the first turn and 3.9 MB on every reload, because one 458 KB card back was fetched five times. Fix delivery before shrinking images further.
+
+## The box in the library
+
+Guidance: how a game shows itself in the portal, where friends choose by looking.
+
+- **Cover.** `"cover": "cover.webp"` in `boardgame.json`, a portrait picture of 4:5, best 640 x 800 and under 150 KB. Show one big thing that no other box in the library has, and check it beside the others at phone size, about 170 px wide. The portal writes the name and the number of players over the top, up to a third of the height, and the tag covers the lowest tenth: keep faces and other important things out of both. No words in the picture.
+- **Description.** One to three short sentences, at most 110 characters; the portal cuts off more. Say what one does and what makes it tense. Leave out the number of players and "on your own phone", which the box says already, and anything technical.
+- **Name.** The same in `boardgame.json`, the page title and link previews. The `id` never changes once people have played, because phones store their seat under it.
+- **Whose it is.** Everything on the box and in the link preview is visible to anyone who can open the player site. Use names, pictures and texts that are your own or that you may publish.
+
+## Before a game joins the library
+
+1. `npm run games:check -- ../the-game` starts it through a Nexus of its own and checks the contract, the page, caching, the link preview and the box. "FAIL" must be fixed; "advice" is guidance.
+2. Go through the checklist in `docs/LOBBY-GUIDE.md`.
+3. Play one whole game on real phones, through the portal.
 
 ## Planning checklist
 

@@ -151,6 +151,12 @@ Run the repository's syntax checks and test suite:
 npm run verify
 ```
 
+Check games against the contract and the measurable guidance, each through a Nexus of its own; without a folder, those in `nexus.config.json`:
+
+```bash
+npm run games:check -- ../my-browser-game
+```
+
 There are no package dependencies to install at this stage. Repository development guidance and the security invariants that changes must preserve are summarized in [`AGENTS.md`](AGENTS.md); the product architecture documents remain authoritative.
 
 ## Licensing

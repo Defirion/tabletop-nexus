@@ -22,6 +22,11 @@ function assertNonEmptyString(value, label) {
   }
 }
 
+// Where the file really is, and what is in it, is checked when it is read (covers.js).
+function isCoverPath(value) {
+  return typeof value === "string" && /^[\w-][\w. -]*(?:\/[\w-][\w. -]*)*\.(?:webp|jpe?g|png)$/i.test(value);
+}
+
 export function parseManifest(value) {
   assertRecord(value, "manifest");
 
@@ -34,6 +39,10 @@ export function parseManifest(value) {
   assertNonEmptyString(value.name, "manifest.name");
   if (value.description !== undefined && typeof value.description !== "string") {
     throw new Error("manifest.description must be a string when present");
+  }
+
+  if (value.cover !== undefined && !isCoverPath(value.cover)) {
+    throw new Error("manifest.cover must be the relative path of a .webp, .jpg or .png file inside the game");
   }
 
   assertRecord(value.players, "manifest.players");

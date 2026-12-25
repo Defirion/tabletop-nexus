@@ -120,7 +120,7 @@ function hueStyle(game) {
   return `--hue:${hue};--hue2:${(hue + 24) % 360}`;
 }
 
-// Generated box art until games can supply distributable artwork.
+// The game's own picture on its box, or a pattern with its first letter.
 function cover(game, title) {
   const art = document.createElement("div");
   art.className = "cover";
@@ -130,7 +130,18 @@ function cover(game, title) {
   band.append(title, textElement("small", "", `${playerRange(game.players)} players`));
   const glyph = textElement("span", "glyph", [...game.name.trim()][0]?.toUpperCase() ?? "?");
   glyph.setAttribute("aria-hidden", "true");
-  art.append(glyph, band);
+  art.append(glyph);
+  if (game.coverUrl) {
+    const picture = document.createElement("img");
+    picture.className = "cover-art";
+    picture.alt = ""; // The title beside it says what it is.
+    picture.decoding = "sync";
+    // Without the picture, the pattern below it shows.
+    picture.addEventListener("error", () => picture.remove());
+    picture.src = game.coverUrl;
+    art.append(picture);
+  }
+  art.append(band);
   return art;
 }
 

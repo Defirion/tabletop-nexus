@@ -13,6 +13,7 @@ Keep work on this repository direct and product-focused. There are no mandatory 
 ## Product authority
 
 - `GAME-CONTRACT.md` is the normative compatibility boundary for games.
+- `docs/GAME-AUTHORING-GUIDE.md` and `docs/LOBBY-GUIDE.md` are guidance for games; `npm run games:check -- <game folder>` measures the contract and part of the guidance.
 - `docs/ARCHITECTURE.md` defines current component and trust boundaries.
 - `docs/DEPLOYMENT-MODEL.md` defines portable deployment constraints.
 - `docs/REMOTE-PLAY.md` defines the stronger remote-play threat model and support gate.
