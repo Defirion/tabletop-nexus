@@ -72,6 +72,8 @@ Private repositories need read access from the host, for example a read-only dep
 
 ## Update a game
 
+When and in which order: [`docs/RELEASING-GAMES.md`](../docs/RELEASING-GAMES.md). This section is the server part.
+
 Push to GitHub from your PC, then on the host:
 
 ```bash

@@ -7,6 +7,7 @@ Related architecture documents:
 
 - `docs/DEPLOYMENT-MODEL.md` owns host/resource/deployment assumptions;
 - `docs/LOBBY-GUIDE.md` describes the lobby every game shares;
+- `docs/RELEASING-GAMES.md` is how a finished change goes live; every game's `AGENTS.md` points to it;
 - `docs/REMOTE-PLAY.md` owns public-ingress, proxy-hardening, attribution, and remote-play security requirements.
 
 This guide summarizes the consequences game authors need at the Nexus/game seam; it should not duplicate those deployment/security documents wholesale.
