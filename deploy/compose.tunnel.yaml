@@ -6,7 +6,7 @@
 name: tabletop-nexus-tunnel
 services:
   cloudflared:
-    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.10.0}
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.2}
     container_name: tabletop-nexus-tunnel
     # The default grace period would keep open game connections for 30 seconds
     # after the kill switch is used.

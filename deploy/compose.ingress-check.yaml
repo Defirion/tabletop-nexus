@@ -38,7 +38,7 @@ services:
 
   cloudflared:
     profiles: [tunnel]
-    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.10.0}
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.2}
     command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/tunnel-token"]
     user: "65532:2100"
     init: true
