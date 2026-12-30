@@ -152,7 +152,7 @@ test("configured player origin is optional, normalized and limited to a non-loca
   const configPath = join(root, "nexus.config.json");
   assert.deepEqual(await loadLibraryConfiguration(configPath), { games: [] });
   for (const [publicOrigin, expected] of [
-    [undefined, undefined], ["http://192.168.10.210:3001/", "http://192.168.10.210:3001"],
+    [undefined, undefined], ["http://192.168.1.20:3001/", "http://192.168.1.20:3001"],
     ["https://NEXUS.test:443/", "https://nexus.test"], ["http://[2001:db8::1]:3000", "http://[2001:db8::1]:3000"],
   ]) {
     await writeFile(configPath, JSON.stringify({ games: [], publicOrigin }));

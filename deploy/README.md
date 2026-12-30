@@ -95,7 +95,7 @@ The running-game check happens before the install. Don't start that game in the 
 
 ## Test on phones
 
-Set `publicOrigin` in `config/nexus.config.json` to the Docker host's LAN URL, for example `http://192.168.10.210:8400`, so the portal's QR codes and share links work on phones. Open that URL on devices connected to the same LAN, then start a game from the portal. The phones use the Nexus port; no game port needs publishing.
+Set `publicOrigin` in `config/nexus.config.json` to the Docker host's LAN URL, for example `http://192.168.1.20:8400`, so the portal's QR codes and share links work on phones. Open that URL on devices connected to the same LAN, then start a game from the portal. The phones use the Nexus port; no game port needs publishing.
 
 With Docker Desktop, `NEXUS_HOME` can also be an absolute Windows directory containing `config/` and `games/`. Prepare dependencies inside Linux containers rather than copying Windows `node_modules`. The updater is a Bash host script; a local source snapshot can be prepared with its same installer, before launching Compose:
 

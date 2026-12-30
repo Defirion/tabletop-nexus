@@ -26,7 +26,7 @@ inside Debian. Proxmox documents these controls in its
 [VM guide](https://github.com/proxmox/pve-docs/blob/master/qm.adoc).
 
 Reserve a stable LAN IPv4 address in DHCP, or configure a static address. The
-examples use `192.168.10.210`; replace it everywhere with the VM's address.
+examples use `192.168.1.20`; replace it everywhere with the VM's address.
 Keep TCP 8400 reachable from the intended LAN devices. If the VM has other
 network interfaces, the explicit Compose bind below avoids publishing Nexus on
 all of them. Bind-address selection does not replace subnet filtering: configure

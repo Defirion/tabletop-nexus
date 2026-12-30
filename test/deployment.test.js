@@ -31,11 +31,11 @@ test("Compose resolves the VM LAN address and release image with one private-gam
   assert.equal(defaults.ports[0].published, "8400");
 
   const configured = JSON.parse((await docker(args, { env: { ...env,
-    NEXUS_HOME: repo, NEXUS_BIND_IP: "192.168.10.210", NEXUS_PORT: "18400",
+    NEXUS_HOME: repo, NEXUS_BIND_IP: "192.168.1.20", NEXUS_PORT: "18400",
     NEXUS_IMAGE: "tabletop-nexus:vm-release",
   } })).stdout).services.nexus;
   assert.equal(configured.image, "tabletop-nexus:vm-release");
-  assert.deepEqual(configured.ports, [{ host_ip: "192.168.10.210", target: 3000,
+  assert.deepEqual(configured.ports, [{ host_ip: "192.168.1.20", target: 3000,
     published: "18400", protocol: "tcp", mode: "ingress" }]);
   assert.equal(configured.restart, "unless-stopped");
   assert.equal(configured.stop_grace_period, "30s");

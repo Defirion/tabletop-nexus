@@ -340,10 +340,10 @@ test("portal warns that a QR built from a loopback origin only works on the host
 
 test("configured player origin feeds Open links, QR codes and copies even from localhost", async () => {
   const written = [];
-  const state = { ...running(), publicOrigin: "http://192.168.10.210:3001" };
+  const state = { ...running(), publicOrigin: "http://192.168.1.20:3001" };
   const p = await portal(state, { qr: true, origin: "http://localhost:3001",
     clipboard: { writeText: async (text) => { written.push(text); } } });
-  const expected = ["http://192.168.10.210:3001/games/game-a/", "http://192.168.10.210:3001/games/game-a/board/"];
+  const expected = ["http://192.168.1.20:3001/games/game-a/", "http://192.168.1.20:3001/games/game-a/board/"];
   assert.deepEqual(p.controls().filter((node) => node.tagName === "a").map((node) => node.href), expected);
   const qrContext = createContext({ TextEncoder });
   runInContext(qrSource, qrContext);

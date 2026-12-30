@@ -157,13 +157,13 @@ test("LAN lifecycle actions refuse rebound hostnames but accept addresses, local
   for (const host of refused) assert.equal(await send("stop", host), 403, `stop via ${host}`);
   assert.equal(supervisor.getActiveRuntime().status, "running");
   // Repeated Start of the running game is idempotent, so each host is accepted in turn.
-  for (const host of ["192.168.10.210:8400", "[fd00::1]:8400", "localhost:8400", "nexus.localhost", "nexusvm:8400", "NEXUS.home.test"]) {
+  for (const host of ["192.168.1.20:8400", "[fd00::1]:8400", "localhost:8400", "nexus.localhost", "nexusvm:8400", "NEXUS.home.test"]) {
     assert.equal(await send("start", host), 200, `start via ${host}`);
   }
   // Broken configuration trusts no hostname, but Stop stays available by address.
   await writeFile(configPath, "not json");
   assert.equal(await send("stop", "nexus.home.test:8400"), 403);
-  assert.equal(await send("stop", "192.168.10.210:8400"), 200);
+  assert.equal(await send("stop", "192.168.1.20:8400"), 200);
   assert.equal(supervisor.getActiveRuntime(), null);
 });
 
@@ -360,12 +360,12 @@ test("cleanup errors retain a safe public diagnosis without exposing private sup
 test("portal exposes only the host-configured player origin and keeps administration at its request origin", async (t) => {
   const { configPath, origin, action, library, supervisor } = await setup(t);
   const games = [{ path: "game-a" }, { path: "game-b" }];
-  await writeFile(configPath, JSON.stringify({ games, publicOrigin: "http://192.168.10.210:3001/", secret: "private-config-field" }));
+  await writeFile(configPath, JSON.stringify({ games, publicOrigin: "http://192.168.1.20:3001/", secret: "private-config-field" }));
   const response = await fetch(`${origin}/api/games`, {
     headers: { "x-forwarded-host": "attacker.test", "x-forwarded-proto": "https", host: "attacker.test" },
   });
   const state = await response.json();
-  assert.equal(state.publicOrigin, "http://192.168.10.210:3001");
+  assert.equal(state.publicOrigin, "http://192.168.1.20:3001");
   assert.equal(JSON.stringify(state).includes("private-config-field"), false);
   assert.equal((await action("game-a", "start", "", { origin: state.publicOrigin })).status, 403);
   assert.equal((await action("game-a", "start")).status, 200);
