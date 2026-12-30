@@ -34,6 +34,10 @@ Updated 30 December 2026. This page lists what is finished, what is decided and 
 - [ ] Write the operations documents for the supported profile: updates, monitoring and incident response.
 - [ ] Optional: local ingress for playing at home without internet, idle shutdown, automatic closing of the player site, and the missing browser security headers ([details](REMOTE-PLAY.md#14-remaining-work)).
 
+**Games on real devices**
+
+- [ ] Record which phones, browsers and player counts were tried, and check accessibility. So far full games were played on phones without noting those details.
+
 **Public project**
 
 - [ ] Choose and add a license.
