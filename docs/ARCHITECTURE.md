@@ -40,9 +40,11 @@ Only schema-3 manifests are accepted; older configured games fail the library lo
 The Node HTTP server exposes:
 
 - `GET`/`HEAD /healthz` — Nexus health;
-- `GET`/`HEAD /api/games` — configured, validated game metadata, current lifecycle state, ready public links, an allowlisted active-runtime summary, and whether a portal action is in progress;
+- `GET`/`HEAD /api/games` — configured, validated game metadata, current lifecycle state, ready public links, cover addresses, an allowlisted active-runtime summary, and whether a portal action is in progress;
+- `GET`/`HEAD /covers/<id>` — the picture a game's manifest names for its box. Only WebP, JPEG or PNG content up to 300 KB from inside the game folder is served (`src/covers.js`); a versioned address is cached by the browser alone, never by a shared cache;
 - `POST /api/games/<id>/start` — start a configured game or switch through the existing supervisor;
 - `POST /api/games/<id>/stop` — stop that game only if it is still active, including when its registration has been removed or local configuration is invalid;
+- `POST /api/players/open` and `/api/players/close` — on the admin surface only; see [Player access switch and tunnel](#player-access-switch-and-tunnel);
 - an allowlisted static portal at `/`, `/qr.js`, `/app.js`, `/styles.css`, `/favicon.svg`, `/favicon.ico`, and its bundled `/fonts/*.woff2` files, so the portal makes no third-party requests. `qr.js` is a small dependency-free QR generator (byte mode, error-correction level M, versions 1-10, so links up to 213 UTF-8 bytes) that runs in the browser: link text is never sent to a third-party QR service. Open links, QR codes and copied links resolve the same ready game paths against configured `publicOrigin`, falling back to the browser origin when absent; the portal warns when the resulting address is loopback.
 
 The portal connects start/stop/switch controls to the supervisor. It polls every second while visible, pauses controls and ready links when library refresh fails, and asks the host to confirm ending an active session before stop/switch/restart. Unchanged polling responses preserve focused DOM controls. Administration requests stay relative to the browser's Nexus origin even when sharing uses `publicOrigin`; dedicated-display links appear only for an advertised capability on an identity-matched ready runtime. A changed runtime command/root cannot retain an Open link merely because the game ID matches. The most recently started or observed running game remains on the table if it fails, and success feedback expires when authoritative state no longer supports it.
@@ -53,11 +55,11 @@ The public API never copies supervisor error strings or private runtime endpoint
 
 Failed games may expose an allowlisted `failureReason`: `startup` for a launch/readiness failure, `runtime-exit` for an unexpected exit after readiness, or `cleanup` when an active runtime could not be confirmed stopped. The supervisor records causes at lifecycle transitions, rather than the portal parsing private error strings. Recovery retains its separate notices; unknown failure causes use a generic summary. A late definitive exit releases retained ownership and preserves the original failure cause without falsely classifying a startup failure as a running crash.
 
-These are trusted LAN host controls: anyone who can use the portal can operate them, including same-origin game code. The custom header/origin checks prevent ordinary cross-origin browser submissions; they do not establish host identity or the separate private administration boundary required for remote play. N4 remains unsupported. Rooms remain game-owned. Lifecycle state lives in the supervisor's memory, plus the ownership record described under [Restart behavior](#restart-behavior); a Nexus restart ends the live game and never resumes it.
+These are trusted LAN host controls: anyone who can use the portal can operate them, including same-origin game code. The custom header/origin checks prevent ordinary cross-origin browser submissions; they do not establish host identity or the separate private administration boundary required for remote play, which the split listeners below provide. Rooms remain game-owned. Lifecycle state lives in the supervisor's memory, plus the ownership record described under [Restart behavior](#restart-behavior); a Nexus restart ends the live game and never resumes it.
 
 `GET /api/games` adds two optional restart-recovery fields only when they apply: `runtime.recovered: true` marks a runtime left behind by a previous Nexus process (a leftover being cleaned up, or one that could not be confirmed stopped), and a top-level `recovery: { status: "blocked", message }` means a stored ownership record could not be interpreted at all. The `RECOVERY_BLOCKED` action error (409) refuses starts in that state. Process ids, paths, tokens and ownership evidence never appear in the API; the Nexus host console carries the specifics.
 
-### Split player and admin listeners (N4 in progress)
+### Split player and admin listeners
 
 `createNexusServer(configPath, { supervisor, surface, origin })` accepts `lan`
 (the default), `admin` and `player`. Constructing split servers with the same
@@ -71,8 +73,9 @@ All three settings are required together, the player origin must be HTTPS, the t
 hostnames must differ, and isolated games (`NEXUS_GAME_RUNNER`) are mandatory. Any
 partial combination stops startup, because falling back to the LAN portal would put
 host controls in front of players. `deploy/compose.split.yaml` supplies this profile
-and publishes host controls on the machine's loopback only. It is not yet a supported
-remote deployment: see the open gate items in [`REMOTE-PLAY.md`](REMOTE-PLAY.md).
+and publishes host controls on the machine's loopback unless `NEXUS_ADMIN_BIND_IP` is set.
+An installation is supported for remote play once it has passed the gate in
+[`REMOTE-PLAY.md`](REMOTE-PLAY.md#15-remote-play-support-gate).
 
 Both split modes require a canonical HTTP(S) `origin` without a trailing slash,
 path or credentials. Exactly one matching Host is required for HTTP and upgrade
@@ -85,7 +88,7 @@ If Cloudflare Access puts an e-mail login in front, its header and its cookies
 (`CF_Authorization`, `CF_AppSession`, `CF_Binding`) name the visitor. The proxy removes
 both, so games never learn who logged in. Nexus itself does not check that login.
 
-The `player` surface retains the static portal, health, read-only `/api/games`
+The `player` surface retains the static portal, health, covers, read-only `/api/games`
 and registered-game HTTP/WS proxy. Lifecycle routes return 404 regardless of
 headers or caller. Its API adds `surface: "player"`, uses the configured player
 origin for links, and reports each game as `running` with ready links or
@@ -122,7 +125,7 @@ view of the player socket, so Nexus updates cannot start it and `docker stop
 tabletop-nexus-tunnel` stays in force across reboots. Its grace period is 2 seconds
 instead of 30, or a kill would leave live games connected. It has ordinary bridge
 networking, so a hostile change to the tunnel's settings in Cloudflare could reach the
-LAN; restricting that is VM firewall work. Host controls are bound to the VM's loopback by
+LAN; restricting that is VM firewall work, which these files do not provide. Host controls are bound to the VM's loopback by
 default, outside that network; published on the VM's own address with
 `NEXUS_ADMIN_BIND_IP`, they are within the connector's reach. Operation and checks: [`deploy/TUNNEL.md`](../deploy/TUNNEL.md).
 
@@ -138,13 +141,17 @@ values allow for a whole table.
 | Limit | Per visitor | Everyone | When exceeded |
 | --- | --- | --- | --- |
 | Requests | 3,000 at once, then 50/s | - | 429 |
-| Unknown, malformed or forbidden routes | each costs 20 requests | - | 429 sooner |
+| Invalid or reserved game routes, wrong Host, refused upgrades | each costs 20 requests | - | 429 sooner |
+| WebSocket upgrades | each costs 10 requests | - | 429 sooner |
 | Requests in progress | 384 | 1,024 | 429 |
 | WebSockets and event streams | 32 | 128 | 429 |
+| Connections to the player socket | - | 2,048 | dropped |
+| Request headers | 16 KiB | - | 431 |
 | Request body | 256 KiB | - | 413 |
 | WebSocket message / rate | 64 KiB / 240 at once, then 60/s per connection | - | that connection closes |
 | Waiting | headers 10 s, whole request 30 s, unread download, event stream or WebSocket 30 s, silent connection 150 s | - | connection closes |
 
+Requests for pages Nexus never had are counted in the security log but cost one request.
 WebSocket frames are checked as they pass, never decoded or stored; unmasked frames,
 reserved bits and other protocol errors also close the connection. The limits do not
 cap download bandwidth, and many addresses acting together can still use up the shared
@@ -169,7 +176,7 @@ Each record is flushed to disk. Each file is kept to five parts of 5 MB. If a re
 cannot be recorded, starting a game or opening the player site is refused
 (`AUDIT_UNAVAILABLE`). Stop and Close still work, because neither may depend on disk space. Startup fails if the log is unusable.
 Records hold no cookies, tokens, headers or game content. `reportedUser` comes from
-Tailscale Serve and is evidence, not authentication: a process on the machine itself
+Tailscale Serve, when that is in front, and is evidence, not authentication: a process on the machine itself
 could forge it. Anyone controlling the Nexus account or the machine can also edit the
 files, so copy them elsewhere if they must serve as independent evidence.
 
@@ -231,8 +238,8 @@ from another's files, and the kernel is shared with the host VM.
 
 ### Standalone tunnel connection check
 
-`src/ingress-check.js` is a separate entry point for preparing cloudflared before
-remote gameplay is supported. It imports only Node built-ins and the shared
+`src/ingress-check.js` is a separate entry point for testing cloudflared on a machine
+where the split profile is not running. It imports only Node built-ins and the shared
 Unix-socket rules in `src/unix-socket.js`, and serves fixed
 GET/HEAD `/` and `/healthz` responses, with exact Host validation, bounded HTTP
 connections/timeouts/headers and Nexus-owned security headers. Every game/admin
@@ -271,9 +278,9 @@ For the Linux same-identity launcher, the lifecycle boundary is a dedicated proc
 
 This controller anchor closes the destructive identity race around recyclable numeric PGIDs: Nexus no longer sends Linux group signals from outside the group after deciding ownership from a delayed numeric lookup. While the controller is alive, the controller itself prevents PGID reuse. After it exits, Nexus performs only liveness inspection and accepts a process as residue only when both its current PGID and inherited `NEXUS_LIFECYCLE_TOKEN` match the launch generation. A later unrelated process group that reuses the same number is therefore neither treated as runtime residue nor used as a destructive signal target. If the controller disappears unexpectedly before it can clean descendants, Nexus does not fall back to a later negative-PGID kill; it retains ownership only for descendants that still carry the launch-generation marker and waits for their actual exit. Permission/malformed/other ambiguous `/proc` inspection failures remain fail-closed rather than becoming exit evidence.
 
-The complete-runtime contract therefore has two cooperating dependencies on Linux: runtime-owned helpers must remain in the launcher-owned group/session, and they must preserve the launcher-owned lifecycle token if they replace their inherited environment. A game that deliberately daemonizes, creates a new session/process group, or strips the lifecycle marker from a helper that still owns Nexus-assigned resources violates schema 3. Stronger non-escapable containment remains R6 work rather than being claimed by this same-identity mechanism.
+The complete-runtime contract therefore has two cooperating dependencies on Linux: runtime-owned helpers must remain in the launcher-owned group/session, and they must preserve the launcher-owned lifecycle token if they replace their inherited environment. A game that deliberately daemonizes, creates a new session/process group, or strips the lifecycle marker from a helper that still owns Nexus-assigned resources violates schema 3. This same-identity mechanism does not claim containment that such a game cannot escape; the [isolated game runner](#isolated-game-runner) adds it by ending its container.
 
-Other local platforms do not use this Linux `/proc`-backed group-generation mechanism. The process-group implementation is deliberately limited to Linux rather than applying a recyclable numeric-group assumption on platforms where Nexus has no equivalent stable generation check. Future isolated launchers may use a service manager, cgroup/container, or another opaque lifecycle mechanism. The launcher security-boundary declaration is trusted implementation metadata, not proof that a remote deployment is secure. The actual supported remote launcher/sandbox and deployment-profile evidence remain R6 work and must establish the isolation properties in `DEPLOYMENT-MODEL.md` and `REMOTE-PLAY.md` from the real game execution context.
+Other local platforms do not use this Linux `/proc`-backed group-generation mechanism. The process-group implementation is deliberately limited to Linux rather than applying a recyclable numeric-group assumption on platforms where Nexus has no equivalent stable generation check. The isolated launcher (`src/runtime/isolated-launcher.js`) relies on a container instead, and another launcher may use a different opaque lifecycle mechanism. The launcher security-boundary declaration is trusted implementation metadata, not proof that a remote deployment is secure. Each installation must establish the isolation properties in `DEPLOYMENT-MODEL.md` and `REMOTE-PLAY.md` from the real game execution context.
 
 R1 migrated the manifest contract from schema 1 to schema 2; the pre-R3 gate then migrated it to schema 3 for the promoted browser/session requirements. Configurable `runtime.healthPath` is no longer part of the current contract. Nexus polls the fixed private `GET /__nexus/status` endpoint directly on the assigned host/port and accepts only HTTP `200` JSON using status-payload schema 2 with a boolean `ready` field and the exact per-launch token. A missing/mismatched token, invalid response, or old status schema remains not-ready until startup times out; process exit before readiness fails immediately. Each readiness probe has an absolute wall-clock deadline capped by the remaining startup budget and destroys its request when that deadline expires, so response activity cannot extend startup indefinitely.
 
@@ -327,7 +334,7 @@ The proxy resolves only a canonical raw game ID against the configured registry 
 
 Nexus sets the framing of every request it sends to a game: chunked when the player's request was, otherwise the declared length, and nothing on an upgrade. Requests share pooled connections to the game, so an unframed body would be read as the next request, reaching the reserved namespace or answering another player. Upgrades never use a pooled connection. An answer that cannot be relayed, such as an impossible status, becomes `502 GAME_UNAVAILABLE`. Someone opening a missing or stopped game in a browser sees a short page linking to the library; other requests get JSON.
 
-HTTP hop-by-hop fields are not forwarded. A game's `Service-Worker-Allowed` is removed, so its service worker can control only its own pages, never the portal or another game. Client-supplied client-attribution and URL-override values (`Forwarded`, `X-Forwarded-*`, `X-Original-Forwarded-*`, `CF-*`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL` and `X-Rewrite-URL`) are also removed at the current local/LAN boundary so games cannot mistake attacker-supplied attribution for Nexus-derived data. A future trusted-ingress attribution policy remains part of the R6 remote-play gate.
+HTTP hop-by-hop fields are not forwarded. A game's `Service-Worker-Allowed` is removed, so its service worker can control only its own pages, never the portal or another game. Client-supplied client-attribution and URL-override values (`Forwarded`, `X-Forwarded-*`, `X-Original-Forwarded-*`, `CF-*`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `X-Original-URL` and `X-Rewrite-URL`) are also removed on every surface so games cannot mistake attacker-supplied attribution for Nexus-derived data. Nexus itself uses `CF-Connecting-IP`, on the player surface only, to group visitors for its [limits](#player-limits).
 
 The private runtime-management namespace is a deliberate exception to prefix forwarding. After the same path canonicalization used for security decisions and removal of `/games/<id>`, Nexus treats a first path segment that equals ASCII `__nexus` **case-insensitively** as reserved. Therefore `/__nexus`, `/__NEXUS`, `/__Nexus`, and any encoded form that canonicalizes to one of those case aliases are never player-proxyable, whether the target is the segment itself or anything beneath it. Nexus uses the canonical lowercase namespace only across the private Nexus-to-game management seam, including `GET /__nexus/status`.
 
@@ -335,7 +342,7 @@ Nexus performs this decision on the raw request target before WHATWG URL dot-seg
 
 ## Security model
 
-The current implementation target is a trusted home LAN, not hostile multi-tenant hosting. Even so:
+The default profile targets a trusted home LAN, and the split profile adds a player site for friends on the internet. Neither is hostile multi-tenant hosting. In both:
 
 - configuration and runtime commands are server-side only;
 - public static paths are allowlisted rather than mapped directly to arbitrary filesystem paths;
@@ -354,7 +361,7 @@ The current implementation target is a trusted home LAN, not hostile multi-tenan
 - invalid or unregistered public game routes must be rejected;
 - the reserved private game-management first path segment must never be forwarded from a player route under any ASCII case alias after canonicalization.
 
-Friends-only internet exposure is planned separately in [`REMOTE-PLAY.md`](REMOTE-PLAY.md). That design deliberately keeps players unauthenticated initially, adds a stronger public-ingress threat model and private admin boundary, and is not considered supported until its documented acceptance gate passes.
+Friends-only internet exposure is governed by [`REMOTE-PLAY.md`](REMOTE-PLAY.md). It deliberately keeps players unauthenticated, adds a stronger public-ingress threat model and private admin boundary, and is supported on an installation only after its acceptance gate has passed there.
 
 ## Design rule
 

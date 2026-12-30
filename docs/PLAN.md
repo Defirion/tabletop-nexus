@@ -8,15 +8,33 @@ This is the active project plan. The [previous plan](archive/PLAN-before-adoptio
 
 The baseline observations below are dated snapshots. Recheck source and working changes before implementation; historical commits, PR descriptions, and prior test counts are not fresh acceptance evidence.
 
-Updated 18 October 2026. Repository: `C:/Users/defir/Documents/fun_with_Copilot/tabletop-nexus`, `Defirion/tabletop-nexus`.
+Updated 30 December 2026. Repository: `Defirion/tabletop-nexus`.
 
 ## Outcome
 
 A host opens one usable portal, starts Captain Flip or Pirate Island, and gives players a single Nexus-origin link. The selected game handles its own sessions and rules. Switching/stop/restart behavior is clear and releases the old runtime safely. Both games remain fully playable without a TV; Captain Flip's optional shared board is discoverable from the portal.
 
-The user reports the VM migration complete and has authorized beginning the separate friends-only remote-play milestone.
+The LAN portal and friends-only remote play are implemented. This page covers the software; the state of a particular installation belongs in that installation's own records.
 
-## Current next step — friends-only remote play
+## Current next step — what remote play still lacks
+
+The code for N4 is in place: isolated games, separate player and host listeners, player
+limits, the audit log, traffic measurements, the tunnel connector and the player-site
+switch. [`REMOTE-PLAY.md`](REMOTE-PLAY.md#14-remaining-work) lists the rest:
+
+1. a tested firewall rule for the connector's egress, supplied with the deployment files;
+2. optional: local ingress for playing at home without internet, idle shutdown, automatic
+   closing of the player site, and the two missing browser security headers.
+
+**Decisions, December 2026.** Players never log in, anyone may open a table, and only the
+host page operates games and the player site (24 December). Expected-player settings,
+presence cookies and graded anomaly levels are dropped (30 December); the reasons are in
+[`REMOTE-PLAY.md`](REMOTE-PLAY.md#7-traffic-visibility).
+
+### How it was built (October–December 2026)
+
+Dated notes from the time of each slice. Their "next" steps and limits have been
+overtaken by the section above.
 
 **Direction agreed 18 October 2026:** the user reports everything migrated to the
 public-services VM. Proceed with N4 using the confirmed access model: players use
@@ -97,14 +115,10 @@ switches, using a stand-in connector, and confirms the game and host controls co
 The real connector was only run without a network. No live tunnel, Cloudflare setting or
 VM has been tested.
 
-**Isolated profile live on the VM 22 December 2026** (`748bd38`). Both games start, load
-and stop there; no full game, phone or reboot check yet. The split profile waits for the
-tunnel, because it ends LAN play. The homelab runs Tailscale on its firewall, so host
-controls will arrive through that and not Tailscale Serve on the VM.
-
-Next: follow [`deploy/TUNNEL.md`](../deploy/TUNNEL.md) on the VM under a test hostname,
-exercise all three kill switches first, then work through the remaining gate.
-Expected-player counts and anomaly warnings in the portal (section 7) are still unbuilt.
+**Finished for real use 23–28 December 2026.** Proxy framing, abandoned requests and
+unread streams were hardened, pages tell an open game that it left the table, waiting pages
+look again by themselves, links open the phone's own share menu, and games show covers.
+Traffic measurements and `deploy/health.sh` report speed, probing and waste.
 
 ### Previous VM preparation (11 October)
 
@@ -251,7 +265,9 @@ This profile is not a blocker for the first useful LAN release; each game's own 
 
 **Done:** both games can be played through one LAN portal; one-runtime switching and cleanup pass; phone-only and advertised display behavior pass; no game-specific logic enters Nexus; setup and supported-platform claims match actual evidence.
 
-## N4 — Later friends-only remote-play milestone
+## N4 — Friends-only remote-play milestone
+
+**Status: implemented December 2026.** See "Current next step" above. Each installation passes the support gate for itself.
 
 **Dependencies:** accepted LAN release. This is a separate substantial milestone, governed by the existing `docs/REMOTE-PLAY.md` support gate.
 
@@ -261,7 +277,7 @@ Group its work into these bounded outcomes rather than starting certificates ind
 2. Launch games under a distinct security identity/sandbox with tested denial of control-plane/provider credentials and appropriate resource/crash-loop limits.
 3. Complete public proxy/WS/SSE canonicalization, origin, framing, size/time/backpressure/cleanup behavior and client-attribution controls.
 4. Resolve tunnel credential ownership/rotation/revocation, IPv4/IPv6 exposure, public disable/kill switches, and necessary network restrictions.
-5. Deliver stable trusted HTTPS invite/link/QR UX, approximate presence/anomaly signals, idle shutdown, and documented operational support.
+5. Deliver stable trusted HTTPS invite/link/QR UX and documented operational support. Idle shutdown is optional; presence and anomaly signals are dropped.
 6. Verify every applicable existing remote support-gate item on one documented profile before claiming remote support. Then coordinate game secure-context checks and any separately promoted Pirate Shake work.
 
 Deployment, tunnel/provider configuration, and detailed operations are separately scoped execution work after the accepted LAN baseline; the runtime contract remains portable.
@@ -347,7 +363,7 @@ The deliberately selected stricter common game shape is now promoted into the no
 - [x] Distinguish runtime crashes from failed startups in the portal and clear stale success feedback. Implemented 10 October 2026 with explicit allowlisted failure causes, separate cleanup/recovery feedback, and regressions for crashes, late Start responses and delayed clipboard completion.
 - [ ] Add the reusable Nexus player-presentation profile UX using the defined optional display-name handoff.
 - [x] When the active game advertises dedicated-display support, offer an **Open board display** action/QR that opens its canonical `BASE_PATH/board/` entrypoint on an extra tablet, TV, monitor, or browser.
-- [ ] Game metadata/artwork hooks using only distributable assets.
+- [x] Game metadata/artwork hooks using only distributable assets. (Covers implemented 25 December 2026: a manifest names a picture in the game's own repository.)
 - [x] Recover cleanly after Nexus restarts. (Implemented 9 October 2026 for the Linux launcher; other platforms stop the game on orderly shutdown only. Real-game and real-host acceptance remains N1/N3 work.)
 - [x] Mobile-friendly portal. (Browser viewport and focus checks; representative real-device acceptance remains N3 work.)
 - [x] Port the approved portal visual direction, **A5 "Top-Down Table + QR"** (approved 8 October 2026), from the reference mock in [`docs/design/portal-a5/`](design/portal-a5/index.html) into `public/`. Keep `public/app.js` lifecycle behaviour and tests intact and reuse `public/qr.js` instead of the mock's CDN QR library. Self-host the fonts rather than loading Google Fonts, so the portal makes no third-party requests and works without internet. Mock-only fields (play time, genre, cover art) wait for the metadata/artwork hook above. (Ported 9 October 2026: lifecycle tests unchanged; the join and board-display QR tickets copy their link instead of showing it; box art is generated from the game name until the artwork hook exists; fonts are bundled under `public/fonts/` with their OFL licences. Browser-checked at desktop and 390px widths; real-device acceptance remains N3 work.)
@@ -362,21 +378,22 @@ The deliberately selected stricter common game shape is now promoted into the no
 
 ## R6 — Friends-only remote play support
 
-`docs/REMOTE-PLAY.md` is the detailed architecture and acceptance gate for this milestone. The roadmap items below group that work; they do not weaken or replace its support-gate requirements.
+`docs/REMOTE-PLAY.md` is the detailed architecture and acceptance gate for this milestone. The roadmap items below group that work; they do not weaken or replace its support-gate requirements. A tick means implemented and covered by the automated tests, not verified on an installation; each installation does that with the gate.
 
-- [ ] Separate private administration from public player ingress, with supported Linux player ingress using a protected Unix socket or a documented compensated exception.
-- [ ] Run supported remote game runtimes under a distinct security identity/sandbox from Nexus and deny the real game execution context access to trusted player ingress, the Nexus admin control plane, and provider/host credential or sensitive-control surfaces.
-- [ ] Establish VM and per-game resource limits, crash-loop controls, and the deployment-profile checks needed to prove the supported game sandbox retains required game networking while remaining isolated from local control authority.
-- [ ] Complete remote-player proxy hardening for canonical path/traversal handling, Host validation, forwarded-header/client attribution, HTTP framing and size/time/connection limits, WebSocket Origin/message/backpressure behavior, SSE cleanup, and generic failure responses.
-- [ ] Add explicit Tailscale admin grants plus admin Host, CSRF, frame, and audit protections.
-- [ ] Resolve the Cloudflare Tunnel credential model and document credential storage, ownership, rotation/revocation, and the external disable procedure before production public ingress.
-- [ ] Configure player-only Cloudflare ingress and verify that game ports and admin surfaces are not directly exposed to the public internet or unintended LAN paths over IPv4 or IPv6.
-- [ ] Add local and external public-ingress kill switches and restrict unnecessary game access to sensitive LAN/tailnet peers while preserving explicitly allowed ordinary public-internet egress.
-- [ ] Add expected-player configuration, approximate presence, route/IP/connection anomaly signals, structured warnings/events, and safe throttling without making presence cookies authoritative identity.
-- [ ] Add the stable HTTPS friend invite flow, including copy-link and QR actions, no-login joining, and configurable idle shutdown.
+- [x] Separate private administration from public player ingress, with supported Linux player ingress using a protected Unix socket or a documented compensated exception.
+- [x] Run supported remote game runtimes under a distinct security identity/sandbox from Nexus and deny the real game execution context access to trusted player ingress, the Nexus admin control plane, and provider/host credential or sensitive-control surfaces.
+- [x] Establish per-game resource limits, crash-loop controls (a crashed game is never restarted automatically), and the deployment-profile checks needed to prove the supported game sandbox retains required game networking while remaining isolated from local control authority.
+- [x] Complete remote-player proxy hardening for canonical path/traversal handling, Host validation, forwarded-header/client attribution, HTTP framing and size/time/connection limits, WebSocket Origin/message/backpressure behavior, SSE cleanup, and generic failure responses.
+- [x] Add admin Host, CSRF, frame, and audit protections.
+- [x] Resolve the Cloudflare Tunnel credential model and document credential storage, ownership, rotation/revocation, and the external disable procedure before production public ingress.
+- [x] Supply player-only Cloudflare ingress that publishes no game port or admin surface. (Each installation verifies its own exposure over IPv4 and IPv6.)
+- [x] Add local public-ingress kill switches, document the external one, and keep games off every network.
+- [ ] Supply a tested rule that restricts the connector's egress to Cloudflare and DNS.
+- [x] Add route/IP/connection counts, structured events, and safe throttling. (Expected-player configuration, presence and graded anomaly signals were dropped 30 December 2026.)
+- [x] Add the stable HTTPS friend invite flow, including copy-link, share and QR actions and no-login joining.
+- [ ] Optional: configurable idle shutdown.
 - [ ] Verify representative secure-context/mobile-browser behavior, WSS/SSE and reconnect flows, Nexus-owned security headers, and service-worker containment.
 - [ ] Produce the security/operations companion documentation required for the supported deployment profile, including patch/update handling and any threat-model, hardening, monitoring, or incident-response artifacts needed by the final support gate.
-- [ ] Declare friends-only remote play supported only after every applicable `docs/REMOTE-PLAY.md` support-gate check passes for at least one documented deployment profile.
 
 ## Real-game roadmap ownership
 

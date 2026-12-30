@@ -7,8 +7,8 @@ Cloudflare on a machine where the split Nexus profile is not running.
 This prepares a **connection check**, alongside the working LAN service. It does
 not publish playable games. The new process has no game/config mounts, runtime
 launcher or admin routes, and no TCP listener. The existing Nexus Compose project
-and port 8400 stay separate. Once runtime isolation and the remote-play gate pass,
-the tunnel can be deliberately moved to the real player listener.
+and port 8400 stay separate. For the real player listener, set up the split profile and
+its own tunnel with [TUNNEL.md](TUNNEL.md).
 
 You can do this from the Debian VM's **Console** in Proxmox. SSH is an optional
 way to reach that same shell later; no SSH hostname needs deciding first. Use the
@@ -121,8 +121,8 @@ The image uses [`--token-file`](https://developers.cloudflare.com/tunnel/referen
 (supported since 2025.4.0). It has a private Docker bridge for outbound tunnel
 connections and no published ports; the connection-check container itself has
 networking disabled. The connector's bridge is not connected to other Compose
-services. It is not a firewall against the host/LAN; additional remote-profile
-egress controls remain future work. No router port forwarding is needed.
+services. It is not a firewall against the host/LAN; restricting the connector's
+[egress](../docs/REMOTE-PLAY.md#210-egress) needs a rule on the VM. No router port forwarding is needed.
 
 Open the public HTTPS address on a phone with Wi-Fi off. Expect **Tabletop Nexus
 connection check** and “Gameplay is not enabled here.” `/healthz` should return
@@ -180,6 +180,6 @@ the origin Host setting differs from `NEXUS_PUBLIC_ORIGIN`; a tunnel 502 usually
 means the connector cannot reach the socket. Keep debug logging off: it can
 include request headers. Do not share raw logs containing credentials.
 
-Playable remote games still require the isolated launcher, protected private
-administration, hardened game proxy and the full
-[`REMOTE-PLAY.md`](../docs/REMOTE-PLAY.md) acceptance gate.
+This check does not prepare playable remote games. Those need the isolated and split
+profiles ([README.md](README.md#separate-players-from-host-controls)) and the full
+[`REMOTE-PLAY.md`](../docs/REMOTE-PLAY.md#15-remote-play-support-gate) acceptance gate.

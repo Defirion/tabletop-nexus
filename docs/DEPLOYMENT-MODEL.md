@@ -1,6 +1,6 @@
 # Nexus Deployment Model
 
-**Status:** Draft architecture decision  
+**Status:** Architecture decision, implemented for a home-hosted VM  
 **Scope:** Resource/deployment assumptions for Tabletop Nexus and remote play  
 
 This document records deployment constraints that should remain true regardless of hosting provider. It does not declare any specific cloud/free-tier instance supported yet.
@@ -9,10 +9,10 @@ This document records deployment constraints that should remain true regardless 
 
 Tabletop Nexus targets an **ordinary Linux VM or equivalent host environment**, not a provider-specific runtime.
 
-The initial remote-play operating model assumes:
+The remote-play operating model assumes:
 
 - Nexus is long-lived;
-- Tailscale and `cloudflared` may be long-lived alongside it;
+- Tailscale and `cloudflared` may be long-lived alongside it, or Tailscale may run on the firewall in front of the VM;
 - Nexus launches and supervises game processes;
 - game processes bind to Nexus-selected private ports;
 - supported remote play runs game code under a security identity/sandbox that is distinct from Nexus and cannot reach Nexus control-plane listeners merely because it is local to the VM;
@@ -186,7 +186,7 @@ Detailed remote-play security controls remain in `docs/REMOTE-PLAY.md`.
 
 The VM/host resource limit and one-active-game policy are not sufficient by themselves to protect Nexus availability from a runaway child process.
 
-Supported remote deployment should still use proportionate game-process limits for memory/CPU/tasks/file descriptors as described in the remote-play plan.
+Supported remote deployment therefore uses proportionate game-process limits for memory/CPU/tasks/file descriptors. `deploy/compose.isolated.yaml` sets them on the game runner's container.
 
 The layers have different purposes:
 
@@ -201,7 +201,7 @@ one-active-game policy
     keeps normal resource budgeting simple
 ```
 
-None of these initially requires containers.
+None of these requires containers in principle. The supplied Compose profiles use them, because one container applies the limits and the isolation below together.
 
 ## Local control-plane isolation for supported remote play
 
@@ -215,7 +215,7 @@ For supported remote play:
 - game code must be unable to connect to the Nexus admin listener/control plane from the local host;
 - the boundary must still permit the assigned private game listener, Nexus-to-game traffic, and any explicitly allowed ordinary public-internet egress.
 
-A direct child that retains Nexus's effective OS identity is therefore **not sufficient for supported remote play** when filesystem/socket permissions or local-process identity are being used as security controls. An implementation may use a service manager, a dedicated launcher, systemd sandboxing, a container, or another provider-independent mechanism, but the required property is isolation of the game execution context rather than any one product.
+A direct child that retains Nexus's effective OS identity is therefore **not sufficient for supported remote play** when filesystem/socket permissions or local-process identity are being used as security controls. The supplied implementation is a dedicated launcher with a networkless container ([`ARCHITECTURE.md`](ARCHITECTURE.md#isolated-game-runner)). A service manager, systemd sandboxing, or another provider-independent mechanism may serve as well, because the required property is isolation of the game execution context rather than any one product.
 
 Browser-only admin defenses such as CSRF, Host validation, and frame denial remain necessary for browser threats, but they do not replace this local-process boundary.
 
@@ -257,7 +257,7 @@ Nexus readiness confirmed
 Game B exposed as playable
 ```
 
-The exact UX for switching games belongs to later Nexus lifecycle/portal work.
+The portal asks the host to confirm a switch, because it ends the current session for everyone.
 
 For the initial model, Nexus should not silently keep old games resident merely to make switching faster if that undermines the one-active-game resource assumption.
 
@@ -294,12 +294,12 @@ That allows a provider/free-tier offering to change without changing Nexus archi
 
 ```text
 Profile: Homelab Docker (LAN)
-Status: user-reported migration to public-services VM complete, 18 October 2026; remote isolation/support-gate acceptance and target resource measurements remain unverified
+Status: implemented; measure resource use on the target VM
 Host: Debian Docker VM on Proxmox, homestack conventions, host port 8400
 Notes: deploy/PROXMOX.md (setup/operations), deploy/README.md (general Docker profile)
 ```
 
-Nexus runs as one container with `init: true` and a read-only root filesystem. Games are git clones on the host, bind-mounted read-only at `/games`, and launched by the existing same-identity local launcher inside the Nexus container. Game dependencies and build artifacts are prepared by `deploy/update-game.sh` in a disposable container using the Nexus image. It accepts npm lockfiles or a pinned pnpm version with its lockfile, builds before removing development dependencies, and leaves runtime launches free of compilation or writes to the game tree. Game changes therefore never rebuild the Nexus image.
+Nexus runs as one container with `init: true` and a read-only root filesystem. Games are git clones on the host, bind-mounted read-only at `/games`, and launched by the same-identity local launcher inside the Nexus container unless the isolated profile below is added. Game dependencies and build artifacts are prepared by `deploy/update-game.sh` in a disposable container using the Nexus image. It accepts npm lockfiles or a pinned pnpm version with its lockfile, builds before removing development dependencies, and leaves runtime launches free of compilation or writes to the game tree. Game changes therefore never rebuild the Nexus image.
 
 The always-on LAN profile uses Proxmox VM autostart, Docker service autostart and
 the existing `unless-stopped` container policy. The portal returns idle after a
@@ -307,12 +307,23 @@ VM/container restart; no game is automatically started and rooms are not resumed
 Compose allows a selected host LAN IPv4 address (`NEXUS_BIND_IP`) and release image
 tag (`NEXUS_IMAGE`), with a 30-second container stop grace period. Config/game
 clones are durable host files; ownership state and diagnostics remain temporary
-inside the container. Actual VM reboot/reachability and resource measurements
-remain deployment work, not claims established by the preparation guide.
+inside the container.
 
 The host config lives at `${NEXUS_HOME}/config/nexus.config.json`; Compose mounts the directory read-only at `/config`, retaining `NEXUS_CONFIG=/config/nexus.config.json`. Mounting the directory makes atomic-rename saves visible without recreating Nexus. Existing installations must move `${NEXUS_HOME}/nexus.config.json` into `config/` and run `docker compose -f deploy/compose.yaml up -d` once to recreate the container with the directory mount; see the migration commands in `deploy/README.md`.
 
-This is a trusted-LAN profile only. Running games inside the Nexus container under the Nexus identity does not meet the remote-play isolation requirement above. A remote profile is expected to use a separate VM, run each game in its own container through a launcher that does not hand Nexus the Docker socket, and reach the game over a private container network rather than `127.0.0.1`. That launcher, and the change from a fixed loopback private host to a launcher-chosen one, are R6 work.
+This is a trusted-LAN profile only. Running games inside the Nexus container under the Nexus identity does not meet the remote-play isolation requirement above.
+
+### Homelab Docker (remote play)
+
+```text
+Profile: Homelab Docker (remote play)
+Status: implemented; supported on an installation once the gate in REMOTE-PLAY.md has passed there
+Host: dedicated Debian Docker VM, no inbound port from the internet
+Service identity/metadata posture: none (home-hosted)
+Notes: deploy/README.md (isolated and split profiles), deploy/TUNNEL.md (connector and kill switches)
+```
+
+Three Compose files extend the LAN profile. `compose.isolated.yaml` runs the active game in a separate runner container with its own UID and no network. Nexus reaches it over Unix sockets and never holds the Docker socket; inside the runner, games still bind `127.0.0.1`. `compose.split.yaml` serves players on a protected Unix socket and host controls on a private address. `compose.tunnel.yaml` connects `cloudflared` to the player socket as a separate project.
 
 ## Acceptance criteria for a deployment profile
 

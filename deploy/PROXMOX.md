@@ -1,16 +1,15 @@
 # Always-on Nexus on a Debian VM
 
-This is the next deployment step: move the working LAN portal from the PC to
-Docker Engine on our Proxmox Debian VM. The successful Pirate Island and Captain
-Flip play-throughs are the gameplay baseline. No additional device inventory is
-required for this move.
+This guide installs the LAN portal with Docker Engine on a Debian VM in Proxmox,
+using Pirate Island and Captain Flip as the example games.
 
 The portal stays available while the PC is off. A host still starts the chosen
 game from the portal; only one game runs at a time. VM/container restarts end
 live games and return to an idle library. They do not restore rooms or seats.
 
-This guide prepares a trusted-LAN deployment. Internet access remains the
-separate [remote-play milestone](../docs/REMOTE-PLAY.md).
+This guide prepares a trusted-LAN deployment. For friends on the internet, continue
+afterwards with the [split profile](README.md#separate-players-from-host-controls) and
+[TUNNEL.md](TUNNEL.md).
 
 ## Prepare the VM
 
@@ -91,7 +90,7 @@ mkdir -p /srv/homestack/nexus/config /srv/homestack/nexus/games
 umask 022
 git clone https://github.com/Defirion/tabletop-nexus.git ~/tabletop-nexus
 cd ~/tabletop-nexus
-# Check out the chosen revision containing this deployment preparation.
+# Check out the revision you chose to install.
 cp deploy/vm.env.example /srv/homestack/nexus/compose.env
 cp deploy/nexus.config.example.json /srv/homestack/nexus/config/nexus.config.json
 ```
@@ -278,5 +277,5 @@ A startup failure usually needs the game installer rerun or its diagnostics read
 If only phones fail to connect, check the reserved IP, LAN/VLAN routing and
 Proxmox firewall before changing game ports.
 
-Actual deployment needs the VM address, game repository access and chosen release
-commits; this repository change does not claim the Proxmox guest has been deployed.
+You need the VM address, access to the game repositories and the release commits you
+chose before you start.

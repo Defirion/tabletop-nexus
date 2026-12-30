@@ -4,9 +4,9 @@ This puts the player site behind your public address through a Cloudflare Tunnel
 Host controls stay private on Tailscale. No router port is opened.
 
 **Use a test address and keep it to yourself until every check at the end of this
-page and the rest of the [remote-play gate](../docs/REMOTE-PLAY.md) pass.** These files
-were tested with a stand-in connector on Docker Desktop. No live tunnel has been
-tested.
+page and the rest of the [remote-play gate](../docs/REMOTE-PLAY.md#15-remote-play-support-gate)
+pass.** The automated tests use a stand-in connector, so nothing but these checks covers
+your live tunnel.
 
 ## Turn it off
 
@@ -55,6 +55,8 @@ for example `nexus-players`. Add one published application and nothing else:
 
 Do not add private networks, wildcards or any other address to this tunnel: the
 connector can reach your home network, so whoever controls its settings could too.
+These files do not restrict that; a firewall rule on the VM can
+([what to allow](../docs/REMOTE-PLAY.md#210-egress)).
 Dashboard labels may differ slightly from these.
 
 Do not run the install command the dashboard shows. You only need the token in it.
@@ -124,7 +126,9 @@ evidence for the gate, and for a security portfolio.
 
 Leave Cloudflare's default caching on. Game files that are marked as permanent, such as
 Pirate Island's card art, are then sent from Cloudflare instead of your home connection
-after the first download. Nexus marks its own pages and errors as never cached. Do not add
+after the first download. Nexus marks its game list, errors and closed page as never
+stored, has browsers check its own pages for changes each time, and allows only the
+visitor's browser to keep a game's cover. Do not add
 a "cache everything" rule: it could serve one player's game data to another. Leave
 "Always Online" off too, so a closed site looks closed.
 

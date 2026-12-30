@@ -3,8 +3,7 @@
 To connect players over the internet, set up the [split profile](#separate-players-from-host-controls)
 and then follow [TUNNEL.md](TUNNEL.md), which also covers how to turn access off. To test
 Cloudflare without it, use [CLOUDFLARE.md](CLOUDFLARE.md). That separate Unix-socket connection test runs no
-games, publishes no TCP ports and starts no connector by default. It leaves this
-working LAN profile separate; playable remote deployment remains gated.
+games, publishes no TCP ports and starts no connector by default.
 
 For the always-on Debian VM on Proxmox, follow [PROXMOX.md](PROXMOX.md). It covers
 the VM, Docker installation, both real games, LAN links, reboot behavior,
@@ -14,7 +13,7 @@ updates/rollback and backups. Copyable VM settings are in
 
 Nexus runs as one container. Games are **not** in the image: they are git clones on the host, bind-mounted read-only at `/games`. Nexus re-reads its config and every `boardgame.json` on each library request, so adding or updating a game needs neither a rebuild nor a Nexus restart.
 
-This is the LAN profile. By default games run as child processes inside the Nexus container under the same user, which is the original trusted-LAN model; [Isolate games from Nexus](#isolate-games-from-nexus) moves them into their own container. It is not a supported remote-play deployment; see [`../docs/REMOTE-PLAY.md`](../docs/REMOTE-PLAY.md).
+This is the LAN profile. By default games run as child processes inside the Nexus container under the same user, which is the original trusted-LAN model; [Isolate games from Nexus](#isolate-games-from-nexus) moves them into their own container. Do not use the LAN profile for remote play; that needs the split profile and the gate in [`../docs/REMOTE-PLAY.md`](../docs/REMOTE-PLAY.md).
 
 ## Host layout
 
@@ -133,11 +132,11 @@ Optional settings: `NEXUS_GAME_MEMORY` (default `1g`), `NEXUS_GAME_CPUS` (defaul
 
 If games will not start, check `docker compose -f deploy/compose.yaml -f deploy/compose.isolated.yaml ps`: `game-runner` should be healthy. It restarts itself when a game leaves processes behind. Both containers must use the same image; recreate them together. To go back, stop the game and run the original single-file command with `--remove-orphans`.
 
-This closes one part of the [remote-play gate](../docs/REMOTE-PLAY.md); it does not make the portal safe to publish.
+This is one part of the [remote-play gate](../docs/REMOTE-PLAY.md); on its own it does not make the portal safe to publish.
 
 ## Separate players from host controls
 
-This prepares the arrangement remote play needs, including limits on what one visitor can demand and an audit log. **Do not share a public address yet:** the kill switches and the rest of the [remote-play gate](../docs/REMOTE-PLAY.md) have not been tested on a deployed machine. The player site starts closed every time Nexus starts; **Open player site** on the host page lets people in, and **Close player site** disconnects everyone. Until a tunnel is connected, players cannot reach this profile from a browser, so keep using the LAN profile for actual play.
+This is the arrangement remote play needs, including limits on what one visitor can demand and an audit log. **Before you share a public address,** test the kill switches and the rest of the [remote-play gate](../docs/REMOTE-PLAY.md#15-remote-play-support-gate) on this machine. The player site starts closed every time Nexus starts; **Open player site** on the host page lets people in, and **Close player site** disconnects everyone. Until a tunnel is connected, players cannot reach this profile from a browser, so keep using the LAN profile for actual play.
 
 It needs isolated games and Docker Compose 2.24 or newer. Add two settings to the environment file you use for Compose:
 
@@ -235,8 +234,8 @@ Stop the active game in the portal first. Recreating the container ends every pr
 - `stop_grace_period: 30s` allows the active game's shutdown before Docker forces container termination.
 - `read_only: true` with a tmpfs at `/tmp`, and log rotation, per the homestack conventions.
 - Nexus keeps a small restart-recovery record under `/tmp` (the tmpfs; override with `NEXUS_STATE_DIR`). It never needs to survive the container: a recreated container has no processes to recover. Because the root filesystem is read-only, a missing writable `/tmp` would make game starts fail rather than run untracked.
-- Only the Nexus port is published. Game ports are private `127.0.0.1` ports inside the container.
-- Nexus and the active game share the container's memory.
+- Only the Nexus port is published. Game ports are private `127.0.0.1` ports inside the container that runs the game.
+- In the default profile Nexus and the active game share the container's memory. The isolated profile gives each its own limit.
 
 ## Inspect game diagnostics
 

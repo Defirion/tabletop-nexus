@@ -1,6 +1,6 @@
 # Tabletop Nexus
 
-Tabletop Nexus is a self-hosted portal and runtime orchestrator for browser-based tabletop games. The current implementation targets LAN play first; the repository also records a planned friends-only remote-play architecture.
+Tabletop Nexus is a self-hosted portal and runtime orchestrator for browser-based tabletop games. The default profile serves a trusted LAN; opt-in profiles add friends-only play over the internet.
 
 The project has one deliberately narrow responsibility:
 
@@ -21,31 +21,32 @@ Games remain independent applications and repositories. Tabletop Nexus discovers
 
 **R2 single-port routing and the schema-3 adapter contract are implemented.** The current contract, local library discovery/validation, browser-safe `/api/games` output, minimal portal, private-port allocation, shell-free launch boundary, fixed readiness polling, lifecycle state, graceful/forced stop, one-active-game sequencing, and registered-game HTTP/WebSocket/SSE proxying are implemented. Public game routing strips `BASE_PATH` while reserving every canonical ASCII case form of the private `__nexus` first path segment.
 
-The N0 schema-3 baseline and the first N2 portal slice are merged into `main`; [`docs/PLAN.md`](docs/PLAN.md) records their verification status. Automated integration checks with Pirate Island and Captain Flip pass on Windows and in a Linux Node 22 container, including complete games, switching, and real-game Linux restart recovery. On 10 October 2026 the user also completed both games on devices through the Docker Desktop LAN portal. These play-throughs are the practical gameplay baseline. The user reports migration to the public-services VM complete on 18 October; [the setup guide](deploy/PROXMOX.md) records the LAN deployment procedure. Additional device/accessibility matrices are follow-up work. The first N2 portal slice provides start/stop/switch controls, live lifecycle state, friendly failure summaries, ready game/advertised-board links, and in-browser QR codes for those links. Restart recovery (a restarted Nexus verifies and reports what a crashed one left behind, on Linux) and host-local runtime diagnostics are implemented; optional profile/metadata work remains open. The Windows verification gate skips the Linux-only lifecycle and restart checks; the Linux gate covers those checks.
+The N0 schema-3 baseline and the first N2 portal slice are merged into `main`; [`docs/PLAN.md`](docs/PLAN.md) records their verification status. Automated integration checks with Pirate Island and Captain Flip pass on Windows and in a Linux Node 22 container, including complete games, switching, and real-game Linux restart recovery. On 10 October 2026 the user also completed both games on devices through the Docker Desktop LAN portal. These play-throughs are the practical gameplay baseline. [The setup guide](deploy/PROXMOX.md) records the LAN deployment procedure. Additional device/accessibility matrices are follow-up work. The first N2 portal slice provides start/stop/switch controls, live lifecycle state, friendly failure summaries, ready game/advertised-board links, and in-browser QR codes for those links. Restart recovery (a restarted Nexus verifies and reports what a crashed one left behind, on Linux) and host-local runtime diagnostics are implemented, as are game covers on the boxes; the optional player profile remains open. The Windows verification gate skips the Linux-only lifecycle and restart checks; the Linux gate covers those checks.
 
-Friends-only remote-play work is under way. Opt-in Compose profiles
+Friends-only remote play is implemented as opt-in Compose profiles. They
 [run games in their own container](deploy/README.md#isolate-games-from-nexus) with no
 network or access to Nexus, and
 [separate players from host controls](deploy/README.md#separate-players-from-host-controls),
 with limits on public visitors and an audit log of host actions.
-The default is still the single LAN portal. The remaining
-[remote support gate](docs/REMOTE-PLAY.md) must pass before exposure.
+The default is still the single LAN portal. Remote play is supported on an installation
+once it has passed the [support gate](docs/REMOTE-PLAY.md#15-remote-play-support-gate).
 
 [`deploy/TUNNEL.md`](deploy/TUNNEL.md) covers connecting the player site to Cloudflare and
-turning it off again. It has not been tested with a live tunnel.
+turning it off again. The automated tests use a stand-in connector, so its checks have to
+be done on each installation.
 
 A separate [Cloudflare preparation guide](deploy/CLOUDFLARE.md) provides a static
-connection check and opt-in connector so the public URL can be tested before
-gameplay is enabled. It runs alongside the LAN service and can be installed
+connection check and opt-in connector for testing a public URL on a machine where the
+split profile is not running. It runs alongside the LAN service and can be installed
 through the VM's Proxmox console.
 
 See [`docs/PLAN.md`](docs/PLAN.md) for roadmap status and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for current component boundaries.
 
-Planning documents for later architecture are also available:
+Further architecture documents:
 
 - [`docs/GAME-AUTHORING-GUIDE.md`](docs/GAME-AUTHORING-GUIDE.md) — rationale and guidance for the schema-3 game-integration contract;
 - [`docs/DEPLOYMENT-MODEL.md`](docs/DEPLOYMENT-MODEL.md) — ordinary-Linux-host and one-active-game deployment assumptions;
-- [`docs/REMOTE-PLAY.md`](docs/REMOTE-PLAY.md) — proposed friends-only internet exposure, security model, and support gate.
+- [`docs/REMOTE-PLAY.md`](docs/REMOTE-PLAY.md) — friends-only internet exposure, security model, remaining work, and support gate.
 
 [`GAME-CONTRACT.md`](GAME-CONTRACT.md) remains the current normative compatibility contract.
 
@@ -60,6 +61,7 @@ Tabletop Nexus :3000
     |-- /api/games            game metadata, state and ready links
     |-- /api/games/<id>/start POST start/switch
     |-- /api/games/<id>/stop   POST stop the expected active game
+    |-- /covers/<game-id>     the picture on a game's box
     |-- /games/<game-id>/...  HTTP/WebSocket/SSE reverse proxy
     |
     +-- R1 supervisor -> one selected private game runtime
@@ -100,7 +102,7 @@ Set the optional `publicOrigin` in local `nexus.config.json` to the Nexus addres
 }
 ```
 
-Replace the example with the host's LAN address and **Nexus port**, not the game's private port. The value must be an HTTP(S) origin without credentials, a path, query, or fragment; loopback and wildcard addresses are rejected. Nexus validates its format but cannot establish that another device can reach it. Keep it current if the host address changes. Without this setting, links use the address you opened; the portal warns when QR codes use a loopback address. The setting does not change listeners, proxy routing, or host-control requests, and does not enable remote-play support.
+Replace the example with the host's LAN address and **Nexus port**, not the game's private port. The value must be an HTTP(S) origin without credentials, a path, query, or fragment; loopback and wildcard addresses are rejected. Nexus validates its format but cannot establish that another device can reach it. Keep it current if the host address changes. Without this setting, links use the address you opened; the portal warns when QR codes use a loopback address. The setting does not change listeners, proxy routing, or host-control requests, and does not enable remote play.
 
 Use **Stop game** or **Switch to this game** to change runtimes. The portal asks you to confirm because the active game's current session ends for all players. Game-specific room, host and seat controls remain inside each game. Status refreshes automatically; **Refresh library** retries a failed load or picks up local configuration changes. If cleanup fails, retry Stop and check the Nexus host console before restarting anything.
 
@@ -108,7 +110,7 @@ A failed startup shows **Didn’t start**. A running game that exits shows **Gam
 
 Start and Stop work when you open the portal by IP address, `localhost`, a dotless name such as `http://nexusvm:8400`, or the hostname in `publicOrigin`. Other hostnames are refused so that a website cannot aim its own name at your Nexus. To use a name such as `nexus.home.arpa`, set it as `publicOrigin`.
 
-The portal is for a trusted LAN: anyone with access can operate its host controls. Remote play and separate private administration remain future work.
+This default portal is for a trusted LAN: anyone with access can operate its host controls. To give players an address of their own without host controls, use the [split profile](deploy/README.md#separate-players-from-host-controls).
 
 ### Troubleshooting a game
 

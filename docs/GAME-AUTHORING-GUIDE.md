@@ -116,6 +116,8 @@ BASE_PATH=/games/<game-id>
 NEXUS_LAUNCH_TOKEN=<opaque unpredictable per-launch value>
 ```
 
+On Linux it also supplies `NEXUS_LIFECYCLE_TOKEN`. A game does not interpret it, but every helper process it starts must inherit it unchanged.
+
 `BASE_PATH` is supplied without a trailing slash. The public player entrypoint is the corresponding path with `/` appended, for example:
 
 ```text
@@ -299,7 +301,7 @@ An opaque Nexus browser/profile ID, if used, must remain distinct from the displ
 
 Games continue to own room/session/seat identity and reconnect authority. A game may use a Nexus-provided display name as the suggested/default player name, while issuing and validating its own game-session identity for reconnect and authorization.
 
-The exact handoff mechanism for the optional Nexus presentation profile is still to be selected before it becomes a compatibility requirement. Do not couple game protocols to the remote-play presence cookie or assume the presence identifier is the same thing as a player profile or game identity.
+The exact handoff mechanism for the optional Nexus presentation profile is still to be selected before it becomes a compatibility requirement. Nexus sets no cookie and gives games no visitor identifier, so do not build a game protocol that expects one.
 
 ## Sessions, room browsing, and reconnect behavior
 
@@ -433,7 +435,7 @@ Useful additional guidance includes:
 
 ### Pirate Island
 
-Pirate Island is already close to the selected production shape:
+Pirate Island was already close to the selected production shape before its migration:
 
 - one LAN server;
 - built frontend served by that server;
@@ -442,11 +444,11 @@ Pirate Island is already close to the selected production shape:
 - `/healthz` for its own health semantics;
 - `HOST` and `PORT` already supported.
 
-Its existing schema-2 adapter supplies the fixed private `/__nexus/status` surface with readiness payload schema 2, exact `NEXUS_LAUNCH_TOKEN` echo, and assigned-host binding. The schema-3 migration adds joinable-room discovery and local delivery of the required physics/browser assets, with real proxy checks of `BASE_PATH`/same-origin behavior and recovery. Its HTTP/SSE room model does not need to be rewritten. It does not need to invent a dedicated board view unless it chooses to advertise that optional capability.
+Its adapter declares schema 3. It supplies the fixed private `/__nexus/status` surface with readiness payload schema 2, exact `NEXUS_LAUNCH_TOKEN` echo, and assigned-host binding, and adds joinable-room discovery and local delivery of the required physics/browser assets. Its HTTP/SSE room model did not need to be rewritten. It does not advertise a dedicated board view, and does not have to.
 
 ### Captain Flip / Flippin Stories
 
-Captain Flip already provides several of the selected player/session behaviors:
+Captain Flip already provided several of the selected player/session behaviors:
 
 - authoritative server-owned shared state;
 - room browsing/join behavior;
@@ -454,11 +456,11 @@ Captain Flip already provides several of the selected player/session behaviors:
 - WebSocket reconnect and state recovery;
 - optional TV/host capability separate from ordinary player identity.
 
-Its development topology currently uses Vite plus a separate authoritative WebSocket process. The Nexus production adaptation should preserve those semantics while serving the built frontend and WebSocket endpoint from one supervised runtime/port.
+Its development topology uses Vite plus a separate authoritative WebSocket process. The Nexus production build keeps those semantics while serving the built frontend and WebSocket endpoint from one supervised runtime/port.
 
-The normal game root should remain the player entrypoint, preserving room browsing/joining and adding game-owned table creation and complete phone hosting. A future Nexus presentation profile can supply a default display name, while Captain Flip continues to own reconnect tokens and seat identity.
+The normal game root is the player entrypoint, with room browsing/joining, game-owned table creation and complete phone hosting. A future Nexus presentation profile can supply a default display name, while Captain Flip continues to own reconnect tokens and seat identity.
 
-Captain Flip's existing TV/shared-board experience maps naturally to the future dedicated-display capability. Its canonical Nexus-facing entrypoint should be `BASE_PATH/board/`; the implementation may render the existing TV view there or redirect internally within `BASE_PATH`, while keeping session selection/pairing game-owned. The dedicated display remains useful but optional for complete play.
+Captain Flip's TV/shared-board experience advertises the dedicated-display capability at the canonical `BASE_PATH/board/` entrypoint, and keeps session selection/pairing game-owned. The dedicated display remains useful but optional for complete play.
 
 ## Public URLs and generated links
 
@@ -497,7 +499,7 @@ For the stronger public-ingress and proxy boundary, follow `docs/REMOTE-PLAY.md`
 
 The initial deployment profile plans around Nexus plus **one active game runtime at a time**.
 
-Supported remote deployment will impose per-game/process CPU, memory, task/process, and file-descriptor limits, plus Nexus-wide HTTP/WebSocket/connection/rate safety ceilings. Those controls are architecturally decided; their concrete numeric values are calibrated from measurements and supported deployment profiles rather than invented in the game contract.
+Remote deployment imposes CPU, memory, task/process, and file-descriptor limits on the game's container (`deploy/compose.isolated.yaml`), plus Nexus-wide HTTP/WebSocket/connection/rate safety ceilings ([`ARCHITECTURE.md`](ARCHITECTURE.md#player-limits)). Two of the ceilings reach into game design: a request body may be at most 256 KiB and a WebSocket message at most 64 KiB. The numbers belong to those profiles, not to the game contract, and may change with measurements.
 
 Game authors should therefore avoid unbounded resource use and design games to operate predictably inside measured limits. Do not encode one universal CPU/RAM number in game compatibility until a supported profile has actually established it.
 
@@ -505,7 +507,7 @@ See `docs/DEPLOYMENT-MODEL.md` for resource qualification and `docs/REMOTE-PLAY.
 
 ## Asset and download budget
 
-Guidance, not a compatibility requirement: Nexus does not measure or enforce it. Over internet play, every player's download leaves through the host's home upload link, so a whole table opening a game together multiplies its size. Eight phones fetching 5 MB each is 40 MB, about 16 seconds of a 20 Mbps uplink; at 2 MB each it is about 6 seconds.
+Guidance, not a compatibility requirement: Nexus does not enforce it, and `npm run games:check` measures only the landing page against its 1 MB. Over internet play, every player's download leaves through the host's home upload link, so a whole table opening a game together multiplies its size. Eight phones fetching 5 MB each is 40 MB, about 16 seconds of a 20 Mbps uplink; at 2 MB each it is about 6 seconds.
 
 Budget what one phone downloads, not the size of the repository or build folder:
 
@@ -594,7 +596,7 @@ When planning or adapting a Nexus game, answer these questions in that game's ow
 
 ## Compatibility tests worth planning early
 
-A reusable Nexus compatibility harness should eventually establish at least:
+`npm run games:check` covers part of this list for one game: startup and readiness, the landing and board pages, the private status page, assets beneath `BASE_PATH`, exposed repository files, and stop with port release. Nexus's own test suite covers the proxy and lifecycle items against a fixture game. A complete reusable harness would establish at least:
 
 - startup with non-default `HOST`, `PORT`, `BASE_PATH`, and `NEXUS_LAUNCH_TOKEN` environment values;
 - binding to the assigned private `HOST`/`PORT` rather than widening exposure;

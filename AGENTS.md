@@ -9,6 +9,7 @@ Keep work on this repository direct and product-focused. There are no mandatory 
 - Use normal Git hygiene; prefer a branch for substantive work, but choose review and merge practices appropriate to the change.
 - Add focused regression coverage for changed behavior and run `npm run verify` before considering the change complete.
 - Record durable product decisions in the relevant product document, not in process instructions.
+- Keep this public repository about the software. The state of a particular installation, its open work, addresses and test results belong in that installation's own private records.
 
 ## Product authority
 
