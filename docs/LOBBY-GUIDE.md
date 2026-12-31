@@ -23,9 +23,9 @@ The lobby is everything between opening a game and its first turn, and the way b
 | Front door, no table | Start a table | Picture, name, **Start a table**, link "I have a table code" |
 | Front door, one open table | {host}’s table is open | Seats taken, name, **Sit down** |
 | Opened by a link or QR code | Join {host}’s table | Name, filled in when known, **Sit down**. Never seat anyone without the tap |
-| Playing, full or locked | says which | No name field. The page keeps looking and changes by itself |
+| Playing, full or locked | says which | No name field. The page keeps looking and changes by itself. During a game, "Were you playing?" lists who is away |
 | The link's table is gone | front door | Note "That table isn’t open any more." |
-| Coming back | Back to your seat… | Nothing to tap. After 10 seconds a way to start over |
+| Coming back | Back to your seat… | Nothing to tap. After 10 seconds a closed card **Options**, with **Leave this seat and start over**, which asks first |
 | The table | the game's name | See below |
 | After the game | the result | The host gets **Play again**. Seats and setup stay |
 
@@ -49,6 +49,7 @@ Anything that takes something away asks first. The safe button has the focus. A 
 - After **two minutes** away, the others are offered **Take over as host**. The first tap wins, and everybody reads who is host now.
 - A host who leaves passes the role on at once, to the next player who is there.
 - Nobody is removed during a game.
+- Somebody whose phone lost its seat during a game taps their name at the front door. The host reads "{name} wants their seat back" and taps **Let them in** or **Not now**. The seat gets a new key, so the old phone cannot take it back. After a no, nobody can ask for that seat for a minute.
 
 ## Connection
 
